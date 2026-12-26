@@ -57,6 +57,36 @@ function setDeveloper(enabled) {
     config.node.debug = enabled;
 }
 
+function getService() {
+    const { provider, baseUrl } = config.bots.llm;
+    const option = [...$('llm-service').options].find(({ value }) => value === (provider === 'openai' ? `openai ${baseUrl}` : provider));
+    return option?.value ?? 'custom';
+}
+
+function setService(service) {
+    const [provider, baseUrl = ''] = service === 'custom' ? ['openai'] : service.split(' ');
+    Object.assign(config.bots.llm, { provider, baseUrl, model: '', apiKey: '' });
+    findModels();
+}
+
+function isLocal(url) {
+    return /^https?:\/\/(localhost|127\.|192\.168\.|10\.|\[::1\])/.test(url);
+}
+
+// the list is a convenience, any name can be typed
+async function findModels() {
+    $('llm-models').replaceChildren();
+    const { provider, baseUrl } = config.bots.llm;
+    if (provider === 'none' || (provider === 'openai' && !baseUrl)) {
+        return;
+    }
+
+    const { models } = await request('POST', '/setup/llm-models', config.bots.llm).catch(() => ({ models: [] }));
+    if (provider === config.bots.llm.provider && baseUrl === config.bots.llm.baseUrl) {
+        $('llm-models').replaceChildren(...models.map(name => new Option(name, name)));
+    }
+}
+
 function playUrl(host) {
     const port = config.web.port === 80 ? '' : `:${config.web.port}`;
     return `http://${host}${port}/rs2.cgi`;
@@ -69,7 +99,9 @@ function renderSummary(type) {
         ['Membership', config.node.members ? 'Members' : 'Free to play'],
         ['Experience', `${config.node.xpRate ?? '?'}x`],
         ['Player limit', config.node.maxConnected ?? '?'],
-        ['Admin commands', config.node.production ? 'Staff only' : 'Everyone']
+        ['Admin commands', config.node.production ? 'Staff only' : 'Everyone'],
+        ['Computer players', config.bots.enabled ? (config.bots.count ?? '?') : 'None'],
+        ...(config.bots.enabled ? [['Their mind', config.bots.llm.provider === 'none' ? 'None, they stay silent' : config.bots.llm.model || '?']] : [])
     ];
 
     $('summary').replaceChildren(
@@ -113,6 +145,18 @@ function render() {
     $('database').hidden = !config.easyStartup;
     $('developer').checked = !config.node.production;
     $('custom-content').checked = !config.build.verify;
+
+    const service = getService();
+    for (const input of form.elements.chattiness) {
+        input.checked = Number(input.value) === config.bots.chattiness;
+    }
+    $('bots-settings').hidden = !config.bots.enabled;
+    $('llm-service').value = service;
+    $('llm-settings').hidden = service === 'none';
+    $('llm-address').hidden = service !== 'custom';
+    $('llm-key-field').hidden = service !== 'custom' && isLocal(config.bots.llm.baseUrl);
+    $('llm-privacy').hidden = isLocal(config.bots.llm.baseUrl);
+    $('test-llm').disabled = !config.bots.llm.model;
 
     const rate = config.node.xpRate ?? 0;
     $('xp-fill').style.width = rate > 0 ? `${Math.min(100, (Math.log2(Math.max(rate, 1)) / Math.log2(100)) * 90 + 10)}%` : '0%';
@@ -317,6 +361,10 @@ form.addEventListener('input', event => {
         config.node.members = input.value === 'true';
     } else if (input.name === 'xp') {
         config.node.xpRate = Number(input.value);
+    } else if (input.name === 'chattiness') {
+        config.bots.chattiness = Number(input.value);
+    } else if (input.id === 'llm-service') {
+        setService(input.value);
     } else if (input.id === 'developer') {
         setDeveloper(input.checked);
     } else if (input.id === 'custom-content') {
@@ -326,11 +374,16 @@ form.addEventListener('input', event => {
     clearErrors();
     setMessage('');
     $('test-result').textContent = '';
+    $('llm-result').textContent = '';
     render();
 });
 
 form.addEventListener('change', event => {
     const input = event.target;
+
+    if (input.id === 'llm-url' || input.id === 'llm-key') {
+        findModels();
+    }
 
     if (input.type === 'number' && input.value !== '' && input.min !== '' && Number(input.value) < Number(input.min)) {
         input.value = input.min;
@@ -354,15 +407,30 @@ $('reset').addEventListener('click', () => {
 
 $('test-database').addEventListener('click', async () => {
     const result = $('test-result');
-    result.className = '';
+    result.className = 'test-result';
     result.textContent = 'Connecting...';
 
     try {
         const { ok, message } = await request('POST', '/setup/test-database', config.db);
-        result.className = ok ? 'ok' : 'error';
+        result.className = `test-result ${ok ? 'ok' : 'error'}`;
         result.textContent = message;
     } catch (err) {
-        result.className = 'error';
+        result.className = 'test-result error';
+        result.textContent = err.message;
+    }
+});
+
+$('test-llm').addEventListener('click', async () => {
+    const result = $('llm-result');
+    result.className = 'test-result';
+    result.textContent = 'Thinking...';
+
+    try {
+        const { ok, message } = await request('POST', '/setup/test-llm', config.bots.llm);
+        result.className = `test-result ${ok ? 'ok' : 'error'}`;
+        result.textContent = message;
+    } catch (err) {
+        result.className = 'test-result error';
         result.textContent = err.message;
     }
 });
@@ -389,6 +457,7 @@ async function load() {
 
         render();
         form.hidden = false;
+        findModels();
 
         if (data.startError) {
             $('start-error').focus();

@@ -11,6 +11,10 @@
     "#tools/*": "./tools/*"
   },
   "scripts": {
+    "bots:census": "tsx tools/bots/census.ts",
+    "bots:check": "tsx tools/bots/check.ts",
+    "bots:soak": "tsx tools/bots/soak.ts",
+    "bots:talk": "tsx tools/bots/talk.ts",
     "build": "tsx tools/pack/Build.ts",
     "clean": "tsx tools/pack/Clean.ts",
     "prune-ids": "tsx tools/pack/PruneIds.ts",
@@ -37,6 +41,7 @@
     ]
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
     "@fastify/static": "10.1.12",
     "@fastify/view": "12.0.0",
     "@fastify/websocket": "11.3.0",

@@ -17,6 +17,13 @@ const advanced = [
         ['node.rateLimitAddressLogin', 'number', 'Login attempts per connection', 'Only applies when developer mode is off. 0 means no limit.'],
         ['node.rateLimitDeviceLogin', 'number', 'Login attempts per device', 'Only applies when developer mode is off. 0 means no limit.']
     ]],
+    ['Computer players', [
+        ['bots.llm.callsPerMinute', 'number', 'Thoughts per minute', 'For all of them together. People who talk to them go first.'],
+        ['bots.llm.concurrency', 'number', 'Thoughts at the same time', '0 chooses for you: one at a time for a model on your own computer, four for a service.'],
+        ['bots.llm.dailyTokens', 'number', 'Tokens per day', 'They stop talking when these are used up. 0 means no limit.'],
+        ['bots.llm.extra', 'text', 'Extra request parameters', 'Json that is sent along with every request, such as {"reasoning_effort": "low"}.'],
+        ['bots.dataDir', 'text', 'Folder with their accounts', 'Delete it to start over with new players.']
+    ]],
     ['Network', [
         ['node.port', 'number', 'Java client port', 'Used by the downloadable Java client. The usual port is 43594.'],
         ['web.managementPort', 'number', 'Setup page port', 'This page moves to the new port after a restart.'],
@@ -138,7 +145,7 @@ const advanced = [
                             </div>
                             <div class="test">
                                 <button id="test-database" type="button">Test connection</button>
-                                <span id="test-result" role="status"></span>
+                                <span id="test-result" class="test-result" role="status"></span>
                             </div>
                         </div>
                     </div>
@@ -193,6 +200,84 @@ const advanced = [
                         <label for="custom-content">Allow custom content</label>
                         <input id="custom-content" type="checkbox" role="switch">
                         <p class="hint">Skip verification checks that ensure your content folder matches the original cache.</p>
+                    </div>
+                </section>
+
+                <section class="card" id="bots">
+                    <h2>Computer players</h2>
+                    <div class="field row switch">
+                        <label for="bots-enabled">Fill the world with computer players</label>
+                        <input id="bots-enabled" type="checkbox" role="switch" data-path="bots.enabled">
+                        <p class="hint">They train, trade, fight and chat like everybody else, and can team up with you.</p>
+                    </div>
+
+                    <div id="bots-settings">
+                        <div class="field row">
+                            <label for="bots-count">Players online</label>
+                            <input id="bots-count" type="number" min="1" max="1500" data-path="bots.count">
+                            <p class="hint">They count towards the logged-in player limit.</p>
+                        </div>
+
+                        <div class="field row switch">
+                            <label for="bots-pvp">They can attack you in the Wilderness</label>
+                            <input id="bots-pvp" type="checkbox" role="switch" data-path="bots.pvp">
+                        </div>
+
+                        <fieldset class="segments">
+                            <legend>How much they talk</legend>
+                            <div class="segment-row">
+                                <% for (const [value, label] of [[40, 'Quiet'], [100, 'Normal'], [200, 'Lively']]) { %>
+                                <label><input type="radio" name="chattiness" value="<%= value %>"><span><%= label %></span></label>
+                                <% } %>
+                            </div>
+                        </fieldset>
+
+                        <div id="mind" class="subsection">
+                            <div>
+                                <h3>Their mind</h3>
+                                <p class="hint">A language model decides what they say and do. Any provider will do, as long as the model supports tool calling. Without one they still play, but do not talk.</p>
+                            </div>
+                            <div class="field">
+                                <label for="llm-service">Language model from</label>
+                                <select id="llm-service">
+                                    <option value="none">Nowhere, they stay silent</option>
+                                    <optgroup label="On this computer">
+                                        <option value="openai http://localhost:11434/v1">Ollama</option>
+                                        <option value="openai http://localhost:1234/v1">LM Studio</option>
+                                    </optgroup>
+                                    <optgroup label="Online">
+                                        <option value="anthropic">Anthropic</option>
+                                        <option value="openai https://generativelanguage.googleapis.com/v1beta/openai">Google Gemini</option>
+                                        <option value="openai https://api.mistral.ai/v1">Mistral</option>
+                                        <option value="openai https://api.openai.com/v1">OpenAI</option>
+                                        <option value="openai https://openrouter.ai/api/v1">OpenRouter</option>
+                                    </optgroup>
+                                    <option value="custom">Something else that is compatible with OpenAI</option>
+                                </select>
+                            </div>
+                            <div id="llm-settings">
+                                <div class="field-grid">
+                                    <div class="field" id="llm-address">
+                                        <label for="llm-url">Address</label>
+                                        <input id="llm-url" type="text" data-path="bots.llm.baseUrl" placeholder="http://localhost:8080/v1">
+                                    </div>
+                                    <div class="field">
+                                        <label for="llm-model">Model</label>
+                                        <input id="llm-model" type="text" data-path="bots.llm.model" list="llm-models" autocomplete="off">
+                                        <datalist id="llm-models"></datalist>
+                                    </div>
+                                    <div class="field" id="llm-key-field">
+                                        <label for="llm-key">API key</label>
+                                        <input id="llm-key" type="password" data-path="bots.llm.apiKey" autocomplete="off">
+                                    </div>
+                                </div>
+                                <p class="hint" id="llm-privacy">What players say near computer players is sent to this service. Usage may cost money, see the limits under advanced settings.</p>
+                                <div class="test">
+                                    <button id="test-llm" type="button">Test the model</button>
+                                    <span id="llm-result" class="test-result" role="status"></span>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </section>
 

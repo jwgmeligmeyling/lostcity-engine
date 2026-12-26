@@ -1,0 +1,123 @@
+# Computer players
+
+A world full of players that are run by the engine. They log in, skill, fight, bank, trade, level up, chat, make friends, die and go to bed. A language model is their mind, so you can talk to them in your own words and ask them along.
+
+## Switching them on
+
+Open the setup page (`npm run setup`, or http://localhost:8898/setup while the world is running) and look for **Computer players**. The same settings are in `data/config/world.json`:
+
+```json
+{
+    "bots": {
+        "enabled": true,
+        "count": 150,
+        "chattiness": 100,
+        "pvp": true,
+        "llm": {
+            "provider": "openai",
+            "baseUrl": "http://localhost:11434/v1",
+            "model": "qwen3:4b-instruct"
+        }
+    }
+}
+```
+
+| Setting | |
+| --- | --- |
+| `count` | How many are online at the same time. There are more accounts than that: they come and go. |
+| `chattiness` | How much they talk, in percent. 0 makes them speak only when spoken to. |
+| `pvp` | Whether they attack humans in the Wilderness. They always fight back, and help you when somebody attacks you. |
+| `dataDir` | Where their accounts are kept. Delete the folder to start over with new players. |
+| `llm.provider` | `openai` for everything that speaks the Chat Completions protocol (Ollama, LM Studio, llama.cpp, vLLM, OpenAI, OpenRouter, Gemini, Mistral, ...), `anthropic`, or `none`. |
+| `llm.baseUrl` | Address of the service. |
+| `llm.model` | Any model that supports tool calling. |
+| `llm.apiKey` | For online services. The environment variable `BOTS_LLM_API_KEY` goes first. The setup page can only test with that one after a restart with the new service. |
+| `llm.extra` | Json that is added to every request, for example `{"reasoning_effort": "low"}`. |
+| `llm.callsPerMinute`, `llm.concurrency` | Limits for all of them together. `concurrency` is how many think at the same time. 0 chooses for you: one at a time for a model on your own computer, four for a service. |
+| `llm.dailyTokens` | They stop thinking when these are used up. 0 is no limit. |
+
+Without a language model they still play, but choose what to do by taste and chance, and do not talk.
+
+Nobody can log in under the name of one of them. They leave the names of humans alone as well, but only know those with a save file in `data/players`. When the login server runs on another computer, one of them may have the name of somebody there: as soon as that person logs in with the right password the computer player leaves for good, and they can get in as soon as it is gone.
+
+http://localhost:8898/bots shows who is online, what they are doing, what is on their mind and how much thinking is going on.
+
+### What it costs
+
+A thought is about 3800 tokens in and 50 out. More than four fifths of the input is the same every time, which services with a prompt cache charge less for. Only what matters is thought about: somebody talking to them goes first, also when that means dropping an idle thought halfway, chit-chat happens only when a human is close enough to hear it, and in a world without humans they do not think at all. On a graphics card a small model answers in a few seconds, which is what a player needs to type one. On the processor alone, count on ten seconds or more. After a start the first thought takes longest, and nobody talks until the model has been loaded. Models that think at length before they answer are too slow for a conversation: turn that off with `extra`, or take one that does not.
+
+## How to talk to them
+
+Just like you would to a player.
+
+- *"wana team up? going to kill hill giants"* They come along, fight what you fight, share food and tell you when they run out.
+- *"follow me"*, *"attack the guard"*, *"help im dying"*, *"u can go now thx"*
+- *"selling 100 lobs 15k"*, *"can i borrow a rune scim"*, *"got any food?"*
+- *"where do i mine coal"*, *"what lvl r u"*, *"y do u need so many logs"*
+
+They know that they are computer players and say so when you ask. They can say no. A level 80 has better things to do than kill chickens, and nobody follows a stranger with a skull into level 40 Wilderness. Say a name to talk to somebody in particular, or whisper to them from anywhere.
+
+## How it works
+
+Like a central and a peripheral nervous system. A player that is chopping trees is not "in the script": it is somebody whose body is chopping trees while they look around, listen and think.
+
+```
+  world ──▶ senses ──▶ reflexes ─────────────────────▶ hands ──▶ world
+                │      (eat, continue, run)               ▲
+                ▼                                         │
+            attention ──▶ faculties ──▶ mind ─────────────┘
+           (do I notice?)     │  ▲     (interrupt stack)
+                              ▼  │
+                             cortex ──▶ mouth ──▶ world
+                        (language model)
+```
+
+**Peripheral: every tick, without language model.** `nervous/Senses` turns what the server sends to the client into stimuli: chat, damage, somebody who shows up, a drop, a death. `Reflexes` act at once. `Attention` decides what gets noticed at all: people who are busy miss things. Walking, banking, fighting and skilling are plain code (`skills/`, `life/activities/`, `party/`).
+
+**Central: every now and then, when there is a reason.** `cortex/Cortex` describes the situation to the language model, which answers by calling tools: `say`, `do`, `team_up`, `trade`, ... The body never waits for a thought: it goes on, or stands still for a moment when somebody talks to it. When the answer arrives, the mind changes course.
+
+**Interrupts.** Everything a player does is a generator (`nervous/Flow`) that hands back control at every step. `nervous/Mind` keeps them on a stack, by priority. When something more important comes up it runs first and what was going on continues afterwards; it is told that it was disturbed, so that it looks around before clicking on. From low to high: life, curiosity, social, trade, party, event, danger, death.
+
+### Playing by the rules
+
+A bot is a `NetworkPlayer` with a socket that goes nowhere. It only knows what the server has sent to its client, and can only act by sending the packets a client can send. These go through the same handlers and the same content scripts as everybody else's, so there is no way to cheat and nothing in the content has to know about them.
+
+### Why in the engine, and not with rs-sdk?
+
+[rs-sdk](https://github.com/jwgmeligmeyling/rs-sdk) is a great way to have an agent play one account, on any server. For a world full of company it is the wrong side of the wire:
+
+| | rs-sdk | Engine |
+| --- | --- | --- |
+| One player costs | A client process or browser tab, a gateway connection and a script | A few objects, about 0.3 ms per tick |
+| Sees | Snapshots of the client state, a moment later | Every message, in the tick in which it is sent |
+| Acts | A tick or more later, and has to find out whether it worked | In the same tick, through the same handlers |
+| Interrupts | On top of promises | Built into every step |
+| Setup | Every account is a program to start and keep alive | One setting |
+
+The nervous system is a good idea there as well, so rs-sdk got its own version of it for its scripts.
+
+## Working on it
+
+| Folder | |
+| --- | --- |
+| `body/` | Eyes, hands, legs, mouth and pack: everything a player can see and do |
+| `nervous/` | Senses, reflexes, attention, and the mind with its interrupts |
+| `cortex/` | What the language model gets to read, and the tools it can use |
+| `llm/` | Providers, and the queue that shares one model between everybody |
+| `life/` | Activities, and what happens to a player along the way |
+| `skills/` | Things that several activities need: banking, shopping, trading, fighting |
+| `party/` | Playing together |
+| `persona/` | Who they are: names, characters, levels, belongings |
+| `atlas/`, `lore/`, `nav/` | Knowledge: places, prices, requirements, routes |
+
+A new activity is an object in `life/activities/`, a new tool for the language model one in `cortex/tools/`. Both have an index to add them to.
+
+The lab plays scenarios in a world without clients, as fast as the processor allows:
+
+```sh
+npm run bots:check                  # everything
+npm run bots:check party events     # some of it
+npm run bots:talk "hey wats up"     # one conversation with the language model that has been set up
+npm run bots:soak                   # a full world for an hour of game time: speed, exceptions, who gets stuck
+npm run bots:census                 # who lives here
+```

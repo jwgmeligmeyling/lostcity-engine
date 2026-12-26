@@ -1,0 +1,181 @@
+import type Bot from '#/bots/Bot.js';
+import World from '#/engine/World.js';
+import Packet from '#/io/Packet.js';
+import ClientGameProt from '#/network/game/client/ClientGameProt.js';
+import ClientGameProtRepository from '#/network/game/client/ClientGameProtRepository.js';
+import MessagePrivate from '#/network/game/client/model/MessagePrivate.js';
+import MessagePublic from '#/network/game/client/model/MessagePublic.js';
+import { toBase37 } from '#/util/JString.js';
+import WordPack from '#/wordenc/WordPack.js';
+
+/** Chat colours and effects as typed in 2005 ("red:wave:selling lobs"). */
+const COLOURS = ['yellow', 'red', 'green', 'cyan', 'purple', 'white', 'flash1', 'flash2', 'flash3', 'glow1', 'glow2', 'glow3'];
+const EFFECTS = ['', 'wave', 'wave2', 'shake', 'scroll', 'slide'];
+
+const LINE_LENGTH = 80;
+
+interface Utterance {
+    text: string;
+    /** Name of the player to whisper to, or null to say it out loud. */
+    to: string | null;
+    notBefore: number;
+    expires: number;
+    colour: number;
+    effect: number;
+    headStart: number;
+}
+
+export interface SpeechOptions {
+    /** Ticks to think before starting to type. */
+    delay?: number;
+    /** Whisper to this player instead of saying it out loud. */
+    to?: string;
+    /** Forget about it when it could not be said within this many ticks. */
+    ttl?: number;
+    colour?: string;
+    effect?: string;
+    /** Ticks that were already spent on it: we started typing while we were still thinking. */
+    headStart?: number;
+}
+
+/**
+ * Speech. Messages are typed at a human speed, one at a time, and while the bot is typing its hands are not on the
+ * mouse. This is what makes a bot fall silent halfway a sentence because a tree went down, and stand around for a few
+ * seconds because it was telling you something.
+ */
+export default class Mouth {
+    private readonly queue: Utterance[] = [];
+    private current: Utterance | null = null;
+    private doneAt: number = 0;
+
+    /** Tick at which we last said something out loud. */
+    lastSaid: number = -1000;
+    /** The last things we said, most recent last. */
+    readonly recent: string[] = [];
+
+    constructor(private readonly bot: Bot) {}
+
+    get isTyping(): boolean {
+        return this.current !== null;
+    }
+
+    /** Whether there is anything still waiting to be said. */
+    get isBusy(): boolean {
+        return this.current !== null || this.queue.length > 0;
+    }
+
+    /** Everything we are about to say. */
+    get pending(): string[] {
+        return [this.current, ...this.queue].filter(utterance => utterance !== null).map(utterance => utterance.text);
+    }
+
+    say(text: string, options: SpeechOptions = {}): void {
+        const now = World.currentTick;
+        let notBefore = now + Math.max(0, Math.round(options.delay ?? 0));
+        for (const line of splitLines(text)) {
+            this.queue.push({
+                text: line,
+                to: options.to ?? null,
+                notBefore,
+                expires: notBefore + (options.ttl ?? 50),
+                colour: Math.max(0, COLOURS.indexOf(options.colour ?? '')),
+                effect: Math.max(0, EFFECTS.indexOf(options.effect ?? '')),
+                headStart: notBefore === now ? (options.headStart ?? 0) : 0
+            });
+            notBefore++;
+        }
+    }
+
+    whisper(name: string, text: string, options: SpeechOptions = {}): void {
+        this.say(text, { ...options, to: name });
+    }
+
+    /** Stop talking, for example because there is a dragon. */
+    hush(): void {
+        this.queue.length = 0;
+        this.current = null;
+    }
+
+    tick(): void {
+        const now = World.currentTick;
+
+        if (this.current && now >= this.doneAt) {
+            if (this.utter(this.current)) {
+                this.current = null;
+            } else if (now > this.current.expires) {
+                this.current = null;
+            }
+        }
+
+        if (this.current) {
+            return;
+        }
+
+        while (this.queue.length > 0 && this.queue[0].expires < now) {
+            this.queue.shift();
+        }
+
+        const next = this.queue[0];
+        if (next && next.notBefore <= now) {
+            this.queue.shift();
+            this.current = next;
+            this.doneAt = now + Math.max(1, Math.round(next.text.length / this.bot.persona.typingSpeed) - next.headStart);
+        }
+    }
+
+    private utter(utterance: Utterance): boolean {
+        const me = this.bot.player;
+        if (me.socialProtect) {
+            return false;
+        }
+
+        const input = packText(utterance.text);
+        if (utterance.to !== null) {
+            const sent = ClientGameProtRepository.getHandler(ClientGameProt.MESSAGE_PRIVATE)?.handle(new MessagePrivate(toBase37(utterance.to), input), me) ?? false;
+            if (sent) {
+                this.bot.cortex.spoke(utterance.text, utterance.to);
+                this.bot.trace('whisper', `(to ${utterance.to}) ${utterance.text}`);
+            }
+            return sent;
+        }
+
+        const said = ClientGameProtRepository.getHandler(ClientGameProt.MESSAGE_PUBLIC)?.handle(new MessagePublic(input, utterance.colour, utterance.effect), me) ?? false;
+        if (said) {
+            this.lastSaid = World.currentTick;
+            this.recent.push(utterance.text.toLowerCase());
+            if (this.recent.length > 8) {
+                this.recent.shift();
+            }
+            this.bot.cortex.spoke(utterance.text, null);
+            this.bot.trace('say', utterance.text);
+        }
+        return said;
+    }
+}
+
+export function packText(text: string): Uint8Array {
+    const buf = Packet.alloc(0);
+    WordPack.pack(buf, text);
+    const packed = new Uint8Array(buf.pos);
+    buf.pos = 0;
+    buf.gdata(packed, 0, packed.length);
+    buf.release();
+    return packed;
+}
+
+/** Breaks a long text into chat lines at word boundaries. */
+export function splitLines(text: string): string[] {
+    const lines: string[] = [];
+    let line = '';
+    for (const word of text.replace(/\s+/g, ' ').trim().split(' ')) {
+        if (line.length > 0 && line.length + 1 + word.length > LINE_LENGTH) {
+            lines.push(line);
+            line = '';
+        }
+        line = line.length > 0 ? `${line} ${word}` : word.slice(0, LINE_LENGTH);
+    }
+    if (line.length > 0) {
+        lines.push(line);
+    }
+    return lines;
+}

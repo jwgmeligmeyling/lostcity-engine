@@ -43,6 +43,11 @@ if (Environment.easyStartup) {
 
 await World.start();
 
+if (Environment.bots.enabled) {
+    const { default: BotManager } = await import('#/bots/BotManager.js');
+    new BotManager().open();
+}
+
 try {
     const tcpServer = new TcpServer();
     await tcpServer.start();

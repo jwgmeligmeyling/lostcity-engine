@@ -50,6 +50,10 @@ export default class ZoneMap {
         return grid;
     }
 
+    all(): IterableIterator<Zone> {
+        return this.zones.values();
+    }
+
     zoneCount(): number {
         return this.zones.size;
     }

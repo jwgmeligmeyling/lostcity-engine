@@ -106,6 +106,10 @@ export default class GameMap {
         return this.zonemap.zoneByIndex(zoneIndex);
     }
 
+    getAllZones(): IterableIterator<Zone> {
+        return this.zonemap.all();
+    }
+
     getZoneGrid(level: number): ZoneGrid {
         return this.zonemap.grid(level);
     }

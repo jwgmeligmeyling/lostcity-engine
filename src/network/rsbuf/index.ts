@@ -173,6 +173,16 @@ export function hasPlayer(pid: number, other: number): boolean {
     return PLAYERS[pid]?.build.players.contains(other) ?? false;
 }
 
+/** Slots of the other players currently drawn on this player's client. */
+export function visiblePlayers(pid: number): number[] {
+    return PLAYERS[pid]?.build.players.iter() ?? [];
+}
+
+/** Nids of the npcs currently drawn on this player's client. */
+export function visibleNpcs(pid: number): number[] {
+    return PLAYERS[pid]?.build.npcs.iter() ?? [];
+}
+
 export function computeNpc(
     x: number,
     y: number,

@@ -68,6 +68,36 @@ export interface WorldConfig {
         liveReload: boolean;
         srcDir: string;
     };
+    bots: {
+        /** Fill the world with computer controlled players. */
+        enabled: boolean;
+        /** How many of them are online at the same time. */
+        count: number;
+        /** How much they talk, as a percentage of normal. */
+        chattiness: number;
+        /** Whether they fight other players in the wilderness. */
+        pvp: boolean;
+        /** Where their accounts and memories are kept. */
+        dataDir: string;
+        /** The language model that does their thinking and talking. Any provider will do. */
+        llm: {
+            /** How to talk to it: 'openai' for everything that speaks the OpenAI chat protocol (Ollama, LM Studio, OpenRouter, ...), 'anthropic', or 'none'. */
+            provider: string;
+            /** Address of the api. Empty for the default address of the provider. */
+            baseUrl: string;
+            model: string;
+            /** The BOTS_LLM_API_KEY environment variable takes precedence over this. Not needed for most local models. */
+            apiKey: string;
+            /** Json with extra parameters to send along, such as {"reasoning_effort": "low"}. */
+            extra: string;
+            /** Most thoughts per minute, for all players together. */
+            callsPerMinute: number;
+            /** Most thoughts at the same time. 0 to decide by where the model runs: one at a time on this computer, more for a service. */
+            concurrency: number;
+            /** Stop thinking after this many tokens in a day. 0 means no limit. */
+            dailyTokens: number;
+        };
+    };
 }
 
 const worldConfigPath = path.resolve('data/config/world.json');
@@ -142,12 +172,37 @@ export function createDefaultWorldConfig(): WorldConfig {
             verifyPack: true,
             liveReload: true,
             srcDir: '../content'
+        },
+        bots: {
+            enabled: true,
+            count: 150,
+            chattiness: 100,
+            pvp: true,
+            dataDir: 'data/bots',
+            llm: {
+                provider: 'none',
+                baseUrl: '',
+                model: '',
+                apiKey: '',
+                extra: '',
+                callsPerMinute: 60,
+                concurrency: 0,
+                dailyTokens: 0
+            }
         }
     };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isJsonObject(text: string): boolean {
+    try {
+        return isObject(JSON.parse(text));
+    } catch {
+        return false;
+    }
 }
 
 function mergeConfig<T>(defaults: T, value: unknown): T {
@@ -207,6 +262,22 @@ export function validateWorldConfig(config: WorldConfig): Record<string, string>
     checkRange('node.rateLimitAddressLogin', config.node.rateLimitAddressLogin, 0, 100000);
     checkRange('node.rateLimitDeviceLogin', config.node.rateLimitDeviceLogin, 0, 100000);
     checkRange('engine.revision', config.engine.revision, 1, 65535);
+    checkRange('bots.count', config.bots.count, 0, 1500);
+    checkRange('bots.chattiness', config.bots.chattiness, 0, 500);
+    checkRange('bots.llm.callsPerMinute', config.bots.llm.callsPerMinute, 1, 100000);
+    checkRange('bots.llm.concurrency', config.bots.llm.concurrency, 0, 1000);
+    checkRange('bots.llm.dailyTokens', config.bots.llm.dailyTokens, 0, Number.MAX_SAFE_INTEGER);
+    if (!['none', 'openai', 'anthropic'].includes(config.bots.llm.provider)) {
+        errors['bots.llm.provider'] = 'Choose none, openai or anthropic.';
+    } else if (config.bots.llm.provider !== 'none' && config.bots.llm.model.trim() === '') {
+        errors['bots.llm.model'] = 'Enter the name of a model.';
+    }
+    if (config.bots.llm.baseUrl !== '' && !/^https?:\/\//.test(config.bots.llm.baseUrl)) {
+        errors['bots.llm.baseUrl'] = 'Enter an address that starts with http:// or https://.';
+    }
+    if (config.bots.llm.extra.trim() !== '' && !isJsonObject(config.bots.llm.extra)) {
+        errors['bots.llm.extra'] = 'Enter a json object, or leave it empty.';
+    }
 
     const ports: [string, number][] = [
         ['web.port', config.web.port],

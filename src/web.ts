@@ -293,9 +293,10 @@ if (Environment.node.debug) {
         });
     }
 
+    // the other folders in data hold passwords, keys and what players have
     await fastify.register(FastifyStatic, {
-        root: path.join(process.cwd(), 'data'),
-        prefix: '/data/',
+        root: path.join(process.cwd(), 'data/pack'),
+        prefix: '/data/pack/',
         decorateReply: false
     });
 
@@ -333,6 +334,18 @@ management.register(FastifyView, {
 management.get('/prometheus', async (_req, reply) => {
     reply.header('Content-Type', register.contentType);
     return register.metrics();
+});
+
+management.get('/bots', async (_req, reply) => {
+    return World.bots ? reply.viewAsync('bots.ejs') : reply.status(404).send('There are no computer players in this world.');
+});
+
+management.get('/bots/status', async (_req, reply) => {
+    if (!World.bots) {
+        return reply.status(404).send({ error: 'There are no computer players in this world.' });
+    }
+    const { overview } = await import('#/bots/overview.js');
+    return overview(World.bots);
 });
 
 management.register(setupRoutes, { running: true });
