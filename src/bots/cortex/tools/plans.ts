@@ -1,11 +1,13 @@
 import { findPlayer } from '#/bots/cortex/people.js';
-import { did, didNot, integer, parameters, text, Tool } from '#/bots/cortex/Tool.js';
+import { did, didNot, integer, parameters, SAY, text, Tool } from '#/bots/cortex/Tool.js';
 import { Activity } from '#/bots/life/Activity.js';
 import { activities } from '#/bots/life/activities/index.js';
 import Lexicon from '#/bots/lore/lexicon.js';
 import { until } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
 import { goAfter } from '#/bots/party/company.js';
+import { dealingWith } from '#/bots/skills/deals.js';
+import World from '#/engine/World.js';
 
 /** What people, and language models, call things that have another name here. */
 const ALSO_KNOWN_AS: Record<string, string> = {
@@ -44,13 +46,17 @@ function findActivity(name: string, options: Activity[]): Activity | null {
 
 const start: Tool = {
     name: 'do',
-    description: 'Drop what you are doing and go do something else for a while. You will carry on with it by yourself, including walking there, getting what you need and banking.',
+    // the activities are not there yet when this is read
+    get description() {
+        return `Go and do something else for a while: ${activities.map(({ name }) => name).join(', ')}.`;
+    },
     parameters: parameters(
         {
-            activity: text('One of the things you could go and do, by name.'),
-            target: text('What to cut, catch, kill or make, for example "willow", "lobster" or "hill giants". Leave out to take whatever suits you.'),
-            place: text('Where, for example "Draynor". Leave out for the nearest good spot.'),
-            amount: integer('Stop after this many. Leave out to go on for as long as you like it.')
+            ...SAY,
+            activity: text('One of these.'),
+            target: text('What to cut, catch, kill or make, for example "willow" or "hill giants".'),
+            place: text('Where, for example "Draynor".'),
+            amount: integer('Stop after this many.')
         },
         'activity'
     ),
@@ -79,8 +85,8 @@ const start: Tool = {
 
 const go: Tool = {
     name: 'go',
-    description: 'Walk somewhere, or over to a player, and wait there for a bit. To keep going along with somebody, use follow or team_up.',
-    parameters: parameters({ to: text('Name of a place or a player.') }, 'to'),
+    description: 'Walk to a place or a player, and wait there for a bit.',
+    parameters: parameters({ ...SAY, to: text('Name of the place or player.') }, 'to'),
     run(bot, input) {
         const wanted = input.text('to');
         const { party, legs, eyes, mind } = bot;
@@ -124,11 +130,12 @@ const go: Tool = {
 
 const stop: Tool = {
     name: 'stop',
-    description: 'Stop what you are doing and stay where you are. When you are going along with somebody you stay behind, until you use follow or team_up again.',
-    parameters: parameters({}),
+    description: 'Stop what you are doing and stay where you are.',
+    parameters: parameters({ ...SAY }, 'say'),
     run(bot) {
         const { mind, party, life, hands } = bot;
         const { focus } = mind;
+        const partner = dealingWith(bot);
         party.standDown();
         const along = party.isFollowing;
         if (focus && focus.name !== 'life' && focus.name !== 'company' && focus.priority < Priority.EVENT) {
@@ -140,6 +147,10 @@ const stop: Tool = {
             party.hold();
         }
         hands.stop();
+        if (partner && dealingWith(bot) === null) {
+            // they are waiting for us
+            return did(`you called off the trade with ${World.getPlayerByUsername(partner)?.displayName ?? partner}, so tell them`);
+        }
         return did(along ? 'you stay here while the others go on' : 'you stopped what you were doing');
     }
 };

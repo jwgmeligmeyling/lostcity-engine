@@ -1,4 +1,4 @@
-import Model, { callsInText, CONTEXT, MAX_OUTPUT_TOKENS, ModelError, Prompt, Thought, ToolCall } from '#/bots/llm/Model.js';
+import Model, { CONTEXT, MAX_OUTPUT_TOKENS, messagesOf, ModelError, Prompt, readAnswer, Thought, ToolCall } from '#/bots/llm/Model.js';
 
 /** The parts of the chat completions protocol that we use. */
 interface Completion {
@@ -28,6 +28,8 @@ export interface OpenAIOptions {
  */
 export default class OpenAIModel implements Model {
     /** Newer OpenAI models only accept the new name of this parameter, most others only know the old one. */
+    readonly readsAhead: boolean = false;
+
     private limitName: 'max_tokens' | 'max_completion_tokens' = 'max_tokens';
 
     constructor(protected readonly options: OpenAIOptions) {}
@@ -66,7 +68,7 @@ export default class OpenAIModel implements Model {
             }
         }
         return {
-            calls: calls.length > 0 ? calls : callsInText(message?.content ?? '', prompt.tools),
+            ...readAnswer(message?.content ?? '', calls, prompt.tools),
             usage: {
                 input: completion.usage?.prompt_tokens ?? 0,
                 cached: completion.usage?.prompt_tokens_details?.cached_tokens ?? 0,
@@ -96,14 +98,11 @@ export default class OpenAIModel implements Model {
         });
     }
 
-    protected question({ system, character, situation, tools }: Prompt): Record<string, unknown> {
+    protected question(prompt: Prompt): Record<string, unknown> {
         return {
             model: this.options.model,
-            messages: [
-                { role: 'system', content: system },
-                { role: 'user', content: `${character}\n\n${situation}` }
-            ],
-            tools: tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }))
+            messages: [{ role: 'system', content: prompt.system }, ...messagesOf(prompt)],
+            tools: prompt.tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }))
         };
     }
 

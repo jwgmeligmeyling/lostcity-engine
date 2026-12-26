@@ -1,5 +1,5 @@
 import { findPlayer } from '#/bots/cortex/people.js';
-import { did, didNot, integer, parameters, text, Tool } from '#/bots/cortex/Tool.js';
+import { did, didNot, integer, parameters, PLAYER, SAY, Tool } from '#/bots/cortex/Tool.js';
 import { isArena, isPit } from '#/bots/lore/arena.js';
 import { arrange, challengers, coinsUp, duellingWith } from '#/bots/skills/duels.js';
 import Environment from '#/util/Environment.js';
@@ -9,8 +9,8 @@ const SHARE = 0.25;
 
 const duel: Tool = {
     name: 'duel',
-    description: 'Fight a player for fun at the Duel Arena in Al Kharid: accepts their challenge, or challenges them. Nobody loses items there, only the stake. While the duel screen is open, call it again to change your stake.',
-    parameters: parameters({ player: text('Name of the player.'), stake: integer('Coins that you put up. The other has to put up as much. Leave out for a friendly match.') }, 'player'),
+    description: 'Accept their challenge to a duel, or challenge them. Only at the Duel Arena.',
+    parameters: parameters({ ...SAY, stake: integer('Coins to bet.'), ...PLAYER }, 'say'),
     run(bot, input) {
         const { player, pack } = bot;
         const opponent = findPlayer(bot, input.text('player'));

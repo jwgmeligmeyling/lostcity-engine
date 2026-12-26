@@ -62,8 +62,8 @@ const scenarios: Scenario[] = [
             }
             await lab.run(10);
             await chat(lab, human, bot, 'mithblade what was i saving for', 'ur rune plate lol');
-            const known = bond(read, 'what was i saving for');
-            assert(known.includes(`${HUMAN}: Mithblade im saving for a rune plate`) && known.includes('you: nice, how much u got so far'), known);
+            const known = read.findLast(text => text.includes('what was i saving for')) ?? '';
+            assert(known.includes(`${HUMAN} says to you: "Mithblade im saving for a rune plate"`) && known.includes('you: nice, how much u got so far'), known);
         }
     },
     {
@@ -207,7 +207,7 @@ const scenarios: Scenario[] = [
         name: 'memory: shares the loot when asked, once',
         run: async lab => {
             const read = respond(lab, [
-                [/already did something/, () => [say('u had ur share m8')]],
+                [/did not work/, () => [say('u had ur share m8')]],
                 [/share of the loot/, () => [call('trade', { player: HUMAN, give: 'share' }), say('sure here u go')]]
             ]);
             const human = await spawnHuman(lab);
@@ -278,8 +278,8 @@ const scenarios: Scenario[] = [
             human.mouth.whisper('whisper_wes', 'what did u say about it');
             await lab.expect('an answer', () => bot.memory.conversation(HUMAN, 9).at(-1)?.text === 'ask me later', 100);
             assert(!bot.mouth.recent.includes('ask me later'), 'said it out loud');
-            const known = bond(read, 'hat did u say about it');
-            assert(known.includes(`${HUMAN}, in private: Wanna do dragons tomorrow`) && known.includes('you, in private: sure m8 tomorrow it is'), known);
+            const known = read.findLast(text => text.includes('hat did u say about it')) ?? '';
+            assert(known.includes(`${HUMAN} whispered to you: "Wanna do dragons tomorrow"`) && known.includes('you: sure m8 tomorrow it is'), known);
         }
     },
     {

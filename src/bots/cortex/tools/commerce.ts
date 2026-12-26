@@ -1,7 +1,8 @@
 import type Bot from '#/bots/Bot.js';
+import { wishIn } from '#/bots/cortex/hints.js';
 import { pretendsToBeHuman } from '#/bots/cortex/honesty.js';
 import { findPlayer, isHuman } from '#/bots/cortex/people.js';
-import { did, didNot, integer, learned, parameters, text, Tool } from '#/bots/cortex/Tool.js';
+import { did, didNot, didSaying, Input, integer, parameters, PLAYER, SAY, text, Tool } from '#/bots/cortex/Tool.js';
 import { clean, splitEffect, TEXT_EFFECTS } from '#/bots/cortex/tools/speech.js';
 import { wearingTakes } from '#/bots/cortex/tools/knowledge.js';
 import { canWear } from '#/bots/lore/equipment.js';
@@ -9,8 +10,9 @@ import Lexicon, { Goods } from '#/bots/lore/lexicon.js';
 import { valueOf, writePrice } from '#/bots/lore/prices.js';
 import { rest, until } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
-import { allowance, carries, carriedOf, dealingWith, describeDebt, fetchGoods, objection, ownedOf, propose, shareOf } from '#/bots/skills/deals.js';
+import { allowance, carries, carriedOf, dealingWith, describeDebt, fetchGoods, FETCHING, objection, ownedOf, propose, shareOf } from '#/bots/skills/deals.js';
 import { wear } from '#/bots/skills/gear.js';
+import { presentFor } from '#/bots/skills/kit.js';
 import { stallOf } from '#/bots/skills/market.js';
 import { nearestBank } from '#/bots/skills/bank.js';
 import { noteOf, plainOf } from '#/bots/skills/trade.js';
@@ -65,15 +67,15 @@ function toGet(words: string): Goods[] | string {
 
 const trade: Tool = {
     name: 'trade',
-    description:
-        'Trade with a player near you: offers them a deal, or accepts their trade request. You walk up to them, put up exactly what you give, and only accept once they put up what you want. During a trade, call it again to change what you give or want. Agree on it in chat first.',
+    description: 'Exchange things with them, for a price that you agreed on. Call it again to change the deal.',
     parameters: parameters(
         {
-            player: text('Name of the player.'),
-            give: text('What you give in total, for example "100 lobster", "20k" or "rune scimitar and 5k". Write "share" for their fair share of the loot that you got together. Leave out to receive a present, or to see what they put up.'),
-            want: text('What you want for it in total, for example "15k". Leave out when it is a present.')
+            ...SAY,
+            give: text('What you give in total, for example "100 lobster" or "20k".'),
+            want: text('What you want for it in total.'),
+            ...PLAYER
         },
-        'player'
+        'say'
     ),
     run(bot, input) {
         const partner = findPartner(bot, input.text('player'));
@@ -93,6 +95,10 @@ const trade: Tool = {
         if (typeof want === 'string') {
             return didNot(want);
         }
+        if (current && give.length === 0 && want.length === 0) {
+            // what we agreed on before still stands
+            return did(`you are trading with ${name} already`);
+        }
         const reason = objection(bot, partner, { give, want });
         if (reason) {
             return didNot(`you did not go through with that trade with ${name}: ${reason}`);
@@ -109,14 +115,29 @@ const trade: Tool = {
             const bank = nearestBank(bot);
             const steps = bank ? Math.round(bot.legs.distanceTo(bank)) : 0;
             const fetching = `you are getting ${missing} from the bank${steps > 15 ? `, ${steps} steps away,` : ''} for the trade with ${name}: ${deal}`;
-            return isHuman(partner) ? learned(`${fetching}. ${name} does not know yet that you will be right back`) : did(fetching);
+            // "here you go" while we run away is not what anybody expects to see
+            return isHuman(partner) ? didSaying(fetching, FETCHING) : did(fetching);
         }
         return did(`you go and trade with ${name}: ${deal}`);
     }
 };
 
+const give: Tool = {
+    name: 'give',
+    description: 'Give them something for nothing. You walk up to them and open a trade.',
+    parameters: parameters({ ...SAY, items: text('For example "iron scimitar and 5 lobster" or "500 coins". Or "share": their part of what you got together.'), ...PLAYER }, 'items'),
+    run(bot, input) {
+        const partner = findPartner(bot, input.text('player'));
+        const items = input.text('items');
+        // people are not that precise about what they have lying around
+        const kit = partner && typeof toGive(bot, partner, items || 'something') === 'string' && !/\b(share|loot)\b/i.test(items) ? presentFor(bot, partner, wishIn(`give me ${items}`) ?? 'gear') : [];
+        return trade.run(bot, new Input({ player: input.text('player'), give: kit.length > 0 ? Lexicon.writeGoods(kit) : items }));
+    }
+};
+
 const drop: Tool = {
     name: 'drop',
+    hidden: true,
     description: 'Drop something that you have on the ground, where others can pick it up: to share food, or to throw a drop party. To give something to one player, use trade.',
     parameters: parameters({ item: text('What to drop, for example "lobster".'), amount: integer('How many. Leave out for one.') }, 'item'),
     run(bot, input) {
@@ -178,8 +199,8 @@ const drop: Tool = {
 
 const putOn: Tool = {
     name: 'wear',
-    description: 'Wear or wield something that you have, for example to show it to somebody.',
-    parameters: parameters({ item: text('What to put on, for example "rune scimitar".') }, 'item'),
+    description: 'Put on something that you have.',
+    parameters: parameters({ ...SAY, item: text('What.') }, 'item'),
     run(bot, input) {
         const found = Lexicon.findItem(input.text('item'));
         if (!found) {
@@ -217,6 +238,7 @@ const putOn: Tool = {
 
 const advertise: Tool = {
     name: 'advertise',
+    hidden: true,
     description: 'Only while you are merchanting: the line that you will repeat every couple of seconds from now on, to tell everybody what you buy or sell and for how much.',
     parameters: parameters({ text: text('The line, at most 80 characters, the way traders shout.'), effect: text('Colour and movement of the text, which many traders use to stand out.', TEXT_EFFECTS) }, 'text'),
     run(bot, input) {
@@ -240,4 +262,4 @@ const advertise: Tool = {
     }
 };
 
-export default [trade, drop, putOn, advertise];
+export default [give, trade, drop, putOn, advertise];

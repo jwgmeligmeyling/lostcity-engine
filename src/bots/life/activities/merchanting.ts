@@ -302,7 +302,7 @@ function* standAround(bot: Bot, session: Session, stall: Stall, market: Spot): F
             if (!stall.advert && now >= nextIdea) {
                 nextIdea = now + 150;
                 shouted = 0;
-                cortex.ponder(ideaFor(bot, stall), Urgency.CHOICE);
+                cortex.ponder(ideaFor(bot, stall), Urgency.CHOICE, { only: 'advertise' });
             } else if (stall.advert && now >= nextShout) {
                 const { text, colour, effect } = stall.advert;
                 mouth.say(text, { colour, effect, ttl: 10, isAdvert: true });
@@ -323,7 +323,7 @@ function ideaFor(bot: Bot, stall: Stall): string {
         const [low, high] = goingPrice(bot, id);
         return `${count} ${Lexicon.nameOf(id)} for ${writePrice(price)} each (they go for ${writePrice(low)} to ${writePrice(high)})`;
     });
-    return `You stand at ${stall.place}, ${stall.side} ${wares.join(' and ')}. Use advertise to write the line that you will keep repeating, the way traders do.`;
+    return `You stand at ${stall.place}, ${stall.side} ${wares.join(' and ')}. Write the line that you will keep repeating to tell everybody, the way traders do.`;
 }
 
 /** Nobody is interested, so meet them halfway. */

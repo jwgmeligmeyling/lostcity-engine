@@ -7,7 +7,7 @@ import BotPlayer from '#/bots/BotPlayer.js';
 import { read, write } from '#/bots/files.js';
 import { anyHumanOnline, isHuman } from '#/bots/cortex/people.js';
 import { SYSTEM } from '#/bots/cortex/prompt.js';
-import { tools } from '#/bots/cortex/tools/index.js';
+import { toolbox } from '#/bots/cortex/tools/index.js';
 import { createModel, seatsFor } from '#/bots/llm/createModel.js';
 import type { Prompt } from '#/bots/llm/Model.js';
 import ThinkTank from '#/bots/llm/ThinkTank.js';
@@ -44,7 +44,7 @@ interface Account {
 }
 
 /** The part that all thoughts have in common, and nothing else. */
-const DAYDREAM: Prompt = { system: SYSTEM, character: 'You are about to log in.', situation: 'Nothing is going on yet.', tools };
+const DAYDREAM: Prompt = { system: SYSTEM, character: 'You are about to log in.', situation: 'Nothing is going on yet.', tools: toolbox() };
 
 /** Runs the population: who exists, who is online, and where they are kept in between. */
 export default class BotManager {

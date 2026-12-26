@@ -43,6 +43,8 @@ export default class Senses {
     /** Tick at which a certain kind of thing last happened to us. */
     lastHurt: number = -1000;
     lastXp: number = -1000;
+    /** The last skill that we got better at. Hitpoints come with everything. */
+    trained: number = -1;
     /** Tick at which the server last refused or finished a walk/click. */
     lastMapFlag: number = -1000;
     /** The last lines of game text ("You can't reach that!"), most recent last. */
@@ -78,7 +80,7 @@ export default class Senses {
         if (message instanceof MessageGame) {
             this.hear(message.msg);
         } else if (message instanceof MessagePrivate) {
-            this.notice({ kind: 'whisper', from: toDisplayName(fromBase37(message.from)), text: message.msg.trim() });
+            this.notice({ kind: 'whisper', from: toDisplayName(fromBase37(message.from)), text: guessCensored(message.msg.trim()) });
         } else if (message instanceof UpdateStat) {
             this.feelStat(message);
         } else if (message instanceof IfSetText) {
@@ -124,6 +126,9 @@ export default class Senses {
         }
 
         this.lastXp = World.currentTick;
+        if (message.stat !== PlayerStat.HITPOINTS) {
+            this.trained = message.stat;
+        }
         this.notice({ kind: 'xp', stat: message.stat, amount: (message.exp - before) / 10 });
 
         const level = getLevelByExp(message.exp);
@@ -171,7 +176,7 @@ export default class Senses {
             }
 
             if (other.masks & PlayerInfoProt.CHAT && other.chatMessage) {
-                this.notice({ kind: 'chat', from: other, text: unpackChat(other.chatMessage).trim(), distance: this.bot.eyes.distanceTo(other) });
+                this.notice({ kind: 'chat', from: other, text: guessCensored(unpackChat(other.chatMessage).trim()), distance: this.bot.eyes.distanceTo(other) });
             }
 
             if (other.masks & PlayerInfoProt.SPOT_ANIM && this.bot.lore.levelUpSpotanims.has(other.spotanimId)) {
@@ -279,6 +284,9 @@ export default class Senses {
         this.xp.fill(-1);
     }
 }
+
+/** "im a ****": everybody knows that this was "noob", which is on the list of bad words of the game. Most of the other ones are not about people. */
+export const guessCensored = (text: string): string => text.replace(/\b((?<!give )an?|im|i'm|am|new|total|poor|fellow|little) \*{4}(s?)(?![*\w])/gi, '$1 noob$2');
 
 function unpackChat(packed: Uint8Array): string {
     const buf = Packet.alloc(0);

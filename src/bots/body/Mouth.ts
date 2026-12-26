@@ -1,5 +1,6 @@
 import type Bot from '#/bots/Bot.js';
 import type { Topic } from '#/bots/cortex/Cortex.js';
+import { resembles } from '#/bots/cortex/echo.js';
 import World from '#/engine/World.js';
 import Packet from '#/io/Packet.js';
 import ClientGameProt from '#/network/game/client/ClientGameProt.js';
@@ -17,10 +18,13 @@ const LINE_LENGTH = 80;
 
 interface Utterance {
     text: string;
+    /** All of it, when it did not fit on one line. */
+    whole: string;
     /** Name of the player to whisper to, or null to say it out loud. */
     to: string | null;
     about: Topic | null;
     isAdvert: boolean;
+    isAside: boolean;
     notBefore: number;
     expires: number;
     colour: number;
@@ -41,6 +45,8 @@ export interface SpeechOptions {
     ttl?: number;
     colour?: string;
     effect?: string;
+    /** Something to bridge a silence, like "sec". Not worth remembering, and not an answer to anything. */
+    isAside?: boolean;
     /** Ticks that were already spent on it: we started typing while we were still thinking. */
     headStart?: number;
 }
@@ -55,6 +61,8 @@ export default class Mouth {
     private current: Utterance | null = null;
     private doneAt: number = 0;
 
+    /** How many lines we wanted to say so far. */
+    count: number = 0;
     /** Tick at which we last said something out loud. */
     lastSaid: number = -1000;
     /** The last things we said out loud, most recent last. */
@@ -79,15 +87,20 @@ export default class Mouth {
     }
 
     /**
-     * Tick at which we last said exactly this to somebody, or are about to. When it is not meant for anybody, everybody
-     * who is around has heard our last couple of lines.
+     * Tick at which we last said this to somebody, or something so much like it that nobody can tell the difference. The
+     * same when we are about to. When it is not meant for anybody, everybody who is around has heard all of it.
      */
-    toldAt(text: string, to: string | null): number {
+    toldAt(text: string, to: string | null, isAnswer: boolean = false): number {
         const line = text.toLowerCase();
-        if (this.pending.some(pending => pending.toLowerCase() === line) || (to === null && this.recent.includes(line))) {
+        if ([this.current, ...this.queue].some(utterance => utterance && resembles(utterance.whole, line, isAnswer))) {
             return World.currentTick;
         }
-        return this.said.findLast(said => said.text === line && to !== null && (said.to === null || toSafeName(said.to) === toSafeName(to)))?.at ?? -Infinity;
+        return this.said.findLast(said => (to === null || said.to === null || toSafeName(said.to) === toSafeName(to)) && resembles(said.text, line, isAnswer))?.at ?? -Infinity;
+    }
+
+    /** Whether we said anything at all to somebody in the last so many ticks. */
+    spokeTo(name: string, ticks: number): boolean {
+        return this.said.some(({ to, at }) => to !== null && toSafeName(to) === toSafeName(name) && World.currentTick - at <= ticks);
     }
 
     say(text: string, options: SpeechOptions = {}): void {
@@ -96,9 +109,11 @@ export default class Mouth {
         for (const line of splitLines(text)) {
             this.queue.push({
                 text: line,
+                whole: text.toLowerCase(),
                 to: options.to ?? null,
                 about: options.about ?? null,
                 isAdvert: options.isAdvert ?? false,
+                isAside: options.isAside ?? false,
                 notBefore,
                 expires: notBefore + (options.ttl ?? 50),
                 colour: Math.max(0, COLOURS.indexOf(options.colour ?? '')),
@@ -106,6 +121,7 @@ export default class Mouth {
                 headStart: notBefore === now ? (options.headStart ?? 0) : 0
             });
             notBefore++;
+            this.count++;
         }
     }
 
@@ -142,7 +158,9 @@ export default class Mouth {
         if (next && next.notBefore <= now) {
             this.queue.shift();
             this.current = next;
-            this.doneAt = now + Math.max(1, Math.round(next.text.length / this.bot.persona.typingSpeed) - next.headStart);
+            const effort = Math.max(1, Math.round(next.text.length / this.bot.persona.typingSpeed) - next.headStart);
+            // whoever is waiting for an answer does not care how fast we type
+            this.doneAt = now + (next.headStart >= 10 ? Math.min(3, effort) : next.about ? Math.min(Math.max(2, 8 - next.headStart), effort) : effort);
         }
     }
 
@@ -166,20 +184,25 @@ export default class Mouth {
         const said = ClientGameProtRepository.getHandler(ClientGameProt.MESSAGE_PUBLIC)?.handle(new MessagePublic(input, utterance.colour, utterance.effect), me) ?? false;
         if (said) {
             this.lastSaid = World.currentTick;
+            this.bot.trace('say', utterance.text);
+            if (utterance.isAside) {
+                return true;
+            }
             this.recent.push(utterance.text.toLowerCase());
             if (this.recent.length > 8) {
                 this.recent.shift();
             }
-            this.remember(utterance);
+            if (!utterance.isAdvert) {
+                this.remember(utterance);
+            }
             this.bot.cortex.spoke(utterance.text, utterance);
-            this.bot.trace('say', utterance.text);
         }
         return said;
     }
 
-    private remember({ text, to, about }: Utterance): void {
-        this.said.push({ text: text.toLowerCase(), to: to ?? about?.name ?? null, at: World.currentTick });
-        if (this.said.length > 12) {
+    private remember({ whole, to, about }: Utterance): void {
+        this.said.push({ text: whole, to: to ?? about?.name ?? null, at: World.currentTick });
+        if (this.said.length > 40) {
             this.said.shift();
         }
     }

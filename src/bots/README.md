@@ -44,7 +44,18 @@ http://localhost:8898/bots shows who is online, what they are doing, what is on 
 
 ### What it costs
 
-A thought is about 3800 tokens in and 50 out. More than four fifths of the input is the same every time, which services with a prompt cache charge less for. Only what matters is thought about: somebody talking to them goes first, also when that means dropping an idle thought halfway, chit-chat happens only when a human is close enough to hear it, and in a world without humans they do not think at all. On a graphics card a small model answers in a few seconds, which is what a player needs to type one. On the processor alone, count on ten seconds or more. After a start the first thought takes longest, and nobody talks until the model has been loaded. Models that think at length before they answer are too slow for a conversation: turn that off with `extra`, or take one that does not.
+The first line of a conversation is about 2800 tokens in, every one after that about 50 more. A model or service with a prompt cache only reads what is new, so the first answer takes longest. Only what matters is thought about: a human who says something goes before everything else, chit-chat happens only when a human is close enough to hear it, and in a world without humans they do not think at all.
+
+How long you wait for an answer decides whether it feels like a conversation. **Test the model** on the setup page has a short chat with it and tells you how long that took:
+
+| Runs on | An answer takes about |
+| --- | --- |
+| A graphics card, or an online service | Usually a few seconds or less |
+| The processor alone, with a model of 4 billion parameters | 10 to 15 seconds, and up to 30 for the first one |
+
+As long as a slow model is talking to you, the others leave it alone, because it would have to read everything again after a thought of somebody else. With Ollama it also starts reading as soon as you stop next to somebody, so that the first answer comes sooner. After a start nobody talks until the model has been loaded. Models that think at length before they answer are too slow for a conversation: turn that off with `extra`, or take one that does not.
+
+A bigger model makes better company, as long as it is fast enough. One of 4 billion parameters answers, mostly sticks to the facts and does what it says, but do not expect wit.
 
 ## How to talk to them
 
@@ -53,12 +64,15 @@ Just like you would to a player.
 - *"wana team up? going to kill hill giants"* They come along, fight what you fight, share food and tell you when they run out.
 - *"follow me"*, *"attack the guard"*, *"help im dying"*, *"u can go now thx"*
 - *"selling 100 lobs 15k"*, *"can i borrow a rune scim"*, *"got any food?"*
+- *"got any spare gear for a noob?"* Nearly everybody helps somebody who just started, with what they do not need themselves, from the bank if they have to. A trade request is accepted at once.
 - *"where do i mine coal"*, *"what lvl r u"*, *"y do u need so many logs"*
 - *"lets hunt dragons"* They bring a shield against dragonfire, from the bank or from the Duke of Lumbridge, or tell you that they have none.
 - *"please trade me for ur share of the loot"* They keep count of what they picked up while you were fighting together, and divide it by worth. What can not be divided they make up for in coins, as far as they have those.
 - *"what were we talking about"*, *"still up for those dragons?"* Also tomorrow, see below.
 
-They know that they are computer players and say so when you ask. They can say no. A level 80 has better things to do than kill chickens, and nobody follows a stranger with a skull into level 40 Wilderness. Say a name to talk to somebody in particular, or whisper to them from anywhere.
+They know that they are computer players and say so when you ask. They can say no. A level 80 has better things to do than kill chickens, and nobody follows a stranger with a skull into level 40 Wilderness.
+
+You do not have to say a name every time. Whoever you are talking with answers, or else your team, or else whoever is closest. Say a name to talk to somebody else, or whisper to them from anywhere.
 
 ## What they know and remember
 
@@ -100,7 +114,11 @@ Like a central and a peripheral nervous system. A player that is chopping trees 
 
 **Peripheral: every tick, without language model.** `nervous/Senses` turns what the server sends to the client into stimuli: chat, damage, somebody who shows up, a drop, a death. `Reflexes` act at once. `Attention` decides what gets noticed at all: people who are busy miss things. Walking, banking, fighting and skilling are plain code (`skills/`, `life/activities/`, `party/`).
 
-**Central: every now and then, when there is a reason.** `cortex/Cortex` describes the situation to the language model, which answers by calling tools: `say`, `do`, `team_up`, `trade`, ... The body never waits for a thought: it goes on, or stands still for a moment when somebody talks to it. When the answer arrives, the mind changes course.
+**Central: every now and then, when there is a reason.** `cortex/Cortex` describes the situation to the language model, which answers with a line to say, or by calling tools: `do`, `team_up`, `trade`, `give`, ... The body never waits for a thought: it goes on, or stands still for a moment when somebody talks to it. When the answer arrives, the mind changes course.
+
+**A conversation** is a real one: every line is a turn in a chat with the model, which only gets something added to it (`cortex/Dialogue`). What the model writes is what they say. Small models are good at "sure, il help u" and bad at doing it, so after an agreement they get a short list of things to do and only have to pick a number (`cortex/menu`).
+
+**What they do not say.** Every line is checked before it is typed. Not said is what they said before in other words (`cortex/echo`), fear of a monster that can not hurt them and levels that they do not have (`cortex/sense`, `lore/danger`), that they are human, and what the game would censor. They get another try, and if nothing comes of that, somebody who is waiting gets a plain "not sure tbh". The same goes for a model that fails or says nothing: a question is never left without an answer as long as there is a model. Remarks that nobody asked for need something to be about, and stop when nobody responds.
 
 **Interrupts.** Everything a player does is a generator (`nervous/Flow`) that hands back control at every step. `nervous/Mind` keeps them on a stack, by priority. When something more important comes up it runs first and what was going on continues afterwards; it is told that it was disturbed, so that it looks around before clicking on. From low to high: life, curiosity, social, trade, party, event, danger, death.
 

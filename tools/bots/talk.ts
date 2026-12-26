@@ -77,7 +77,7 @@ for (const line of lines) {
 }
 if (process.env.SHOW_PROMPT) {
     const { describeSituation } = await import('#/bots/cortex/situation.js');
-    console.log(describeSituation(bot, '...', { isDeciding: true, about: human.name }));
+    console.log(describeSituation(bot, { about: human.name }));
 }
 console.log(String(lab.manager.tank));
 lab.close();

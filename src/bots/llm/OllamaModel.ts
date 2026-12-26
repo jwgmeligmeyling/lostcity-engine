@@ -1,4 +1,4 @@
-import { callsInText, CONTEXT, MAX_OUTPUT_TOKENS, ModelError, Prompt, Thought, ToolCall } from '#/bots/llm/Model.js';
+import { CONTEXT, MAX_OUTPUT_TOKENS, ModelError, Prompt, readAnswer, Thought, ToolCall } from '#/bots/llm/Model.js';
 import OpenAIModel, { OpenAIOptions, refusal } from '#/bots/llm/OpenAIModel.js';
 
 /** The parts of the answer that we use. */
@@ -35,8 +35,10 @@ export default class OllamaModel extends OpenAIModel {
         return URL.parse(baseUrl)?.port === '11434';
     }
 
+    override readonly readsAhead: boolean = true;
+
     /** What is added to every request. */
-    private readonly settings: Record<string, unknown>;
+    private readonly settings: Record<string, unknown> & { options: Record<string, unknown> };
 
     constructor(options: OpenAIOptions) {
         // people fill in the address with and without the last part
@@ -56,10 +58,12 @@ export default class OllamaModel extends OpenAIModel {
     }
 
     override async think(prompt: Prompt, signal: AbortSignal): Promise<Thought> {
+        const { settings } = this;
+        const extra = prompt.isRehearsal ? { ...settings, options: { ...settings.options, num_predict: 1 } } : settings;
         const response = await this.send(new URL('/api/chat', this.options.baseUrl).href, {
             method: 'POST',
             signal,
-            body: JSON.stringify({ ...this.question(prompt), stream: false, ...this.settings })
+            body: JSON.stringify({ ...this.question(prompt), stream: false, ...extra })
         });
         if (!response.ok) {
             throw await refusal(response);
@@ -70,7 +74,7 @@ export default class OllamaModel extends OpenAIModel {
         }
         const calls = (message.tool_calls ?? []).flatMap<ToolCall>(({ function: call }) => (call?.name ? { name: call.name, input: call.arguments ?? {} } : []));
         return {
-            calls: calls.length > 0 ? calls : callsInText(message.content ?? '', prompt.tools),
+            ...readAnswer(message.content ?? '', calls, prompt.tools),
             usage: { input: usage.prompt_eval_count ?? 0, cached: usage.prompt_eval_cached_count ?? 0, output: usage.eval_count ?? 0 }
         };
     }

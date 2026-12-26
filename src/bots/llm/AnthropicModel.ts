@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 
-import Model, { callsInText, MAX_OUTPUT_TOKENS, ModelError, Prompt, Thought, ToolCall } from '#/bots/llm/Model.js';
+import Model, { MAX_OUTPUT_TOKENS, messagesOf, ModelError, Prompt, readAnswer, Thought, ToolCall } from '#/bots/llm/Model.js';
 
 export interface AnthropicOptions {
     baseUrl: string;
@@ -34,7 +34,11 @@ export default class AnthropicModel implements Model {
                     max_tokens: MAX_OUTPUT_TOKENS,
                     // tools and the rules of the world are the same for everybody
                     system: [{ type: 'text', text: prompt.system, cache_control: { type: 'ephemeral' } }],
-                    messages: [{ role: 'user', content: `${prompt.character}\n\n${prompt.situation}` }],
+                    // the next line of a conversation comes after everything that was said before
+                    messages: messagesOf(prompt).map(({ role, content }, i, { length }) => ({
+                        role,
+                        content: i > 0 && i === length - 1 ? [{ type: 'text', text: content, cache_control: { type: 'ephemeral' } }] : content
+                    })),
                     tools: prompt.tools.map(tool => ({ name: tool.name, description: tool.description, input_schema: { ...tool.parameters } })),
                     ...this.options.extra
                 },
@@ -43,11 +47,10 @@ export default class AnthropicModel implements Model {
 
             const { usage } = message;
             const cached = usage.cache_read_input_tokens ?? 0;
-            const thought: Thought = { calls: [], usage: { input: usage.input_tokens + cached + (usage.cache_creation_input_tokens ?? 0), cached, output: usage.output_tokens } };
-            if (message.stop_reason === 'tool_use') {
-                thought.calls = message.content.filter(block => block.type === 'tool_use').map<ToolCall>(block => ({ name: block.name, input: block.input as Record<string, unknown> }));
-            } else if (message.stop_reason === 'end_turn') {
-                thought.calls = callsInText(message.content.map(block => (block.type === 'text' ? block.text : '')).join('\n'), prompt.tools);
+            const thought: Thought = { text: '', calls: [], usage: { input: usage.input_tokens + cached + (usage.cache_creation_input_tokens ?? 0), cached, output: usage.output_tokens } };
+            if (message.stop_reason === 'tool_use' || message.stop_reason === 'end_turn') {
+                const calls = message.content.filter(block => block.type === 'tool_use').map<ToolCall>(block => ({ name: block.name, input: block.input as Record<string, unknown> }));
+                Object.assign(thought, readAnswer(message.content.map(block => (block.type === 'text' ? block.text : '')).join('\n'), calls, prompt.tools));
             }
             // anything else is an answer cut short or refused, which amounts to having nothing to say
             return thought;

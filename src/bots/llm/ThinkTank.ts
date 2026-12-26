@@ -36,9 +36,15 @@ export default class ThinkTank {
     private static readonly MAX_PATIENCE: number = 240_000;
     /** How much more urgent something has to be to drop a thought that is under way for it. */
     private static readonly MUCH: number = 40;
+    /** From here on a human is waiting for the answer. Everything below that makes way at once. */
+    static readonly PRESSING: number = 90;
     /** The same as {@link PATIENCE} for the very first one, for which a model on somebody's own computer has to be loaded and read all the rules. */
     private static readonly FIRST_PATIENCE: number = 300_000;
     private static readonly RETRY: number = 30_000;
+    /** Milliseconds per thought from which reading everything about somebody else in between costs the next answer too much. */
+    private static readonly SLOW: number = 2_000;
+    /** How long a slow model stays with somebody who is talking to a human, in milliseconds. */
+    private static readonly ATTENTION: number = 60_000;
 
     private readonly queue: Request[] = [];
     private readonly running: Map<string, Running> = new Map();
@@ -50,6 +56,8 @@ export default class ThinkTank {
     private readonly refused: Set<string> = new Set();
     private broken: boolean = false;
     private asleep: boolean = false;
+    /** Who is talking to a human, and until when the others leave the model to them. */
+    private engaged: { who: string; until: number } = { who: '', until: 0 };
     /** Epoch milliseconds of the last answer. */
     private lastAnswer: number = Date.now();
     private tab: { day: string; tokens: number } = { day: '', tokens: 0 };
@@ -74,6 +82,15 @@ export default class ThinkTank {
     /** Milliseconds since anybody had a thought. */
     get idle(): number {
         return Date.now() - this.lastAnswer;
+    }
+
+    /**
+     * Whether it helps to read ahead now: the model is slow, remembers what it read last, and has nothing else to do.
+     * The first answer of a conversation takes seconds then, where it would have been half a minute.
+     */
+    get canRehearse(): boolean {
+        const isFree = this.running.size === 0 && this.queue.length === 0 && Date.now() >= this.engaged.until;
+        return isFree && this.isAvailable && !!this.model!.readsAhead && this.limits.concurrency === 1 && this.limits.dailyTokens === 0 && this.pace >= ThinkTank.SLOW;
     }
 
     private get tokensToday(): number {
@@ -150,7 +167,22 @@ export default class ThinkTank {
     /** Whether somebody is thinking about something that matters about as much as this, or about to think about something that matters more, so that this has to wait. */
     isOccupied(who: string, urgency: number): boolean {
         const running = this.running.get(who);
-        return (running !== undefined && urgency - running.request.urgency < ThinkTank.MUCH) || this.queue.some(waiting => waiting.who === who && waiting.urgency > urgency);
+        return (running !== undefined && !ThinkTank.goesBefore(urgency, running.request.urgency)) || this.queue.some(waiting => waiting.who === who && waiting.urgency > urgency);
+    }
+
+    /** Whether something is worth dropping a thought that is under way. */
+    private static goesBefore(urgency: number, other: number): boolean {
+        return urgency - other >= ThinkTank.MUCH || (urgency >= ThinkTank.PRESSING && other < ThinkTank.PRESSING);
+    }
+
+    /** Milliseconds that a thought takes on average, going by the ones so far. */
+    get pace(): number {
+        return this.stats.milliseconds / Math.max(1, this.stats.thoughts);
+    }
+
+    /** Keeps everybody who is not talking to a human away from the model for a while. */
+    reserve(who: string, milliseconds: number = ThinkTank.ATTENTION): void {
+        this.engaged = { who, until: Date.now() + milliseconds };
     }
 
     /** Puts a request in line. It takes the place of an older one of the same player. */
@@ -183,12 +215,16 @@ export default class ThinkTank {
             }
         }
 
-        while (this.queue.length > 0 && now >= this.pausedUntil && this.recent < this.limits.callsPerMinute && this.isAvailable) {
-            const next = this.queue.reduce((best, request) => (request.urgency > best.urgency ? request : best));
+        while (now >= this.pausedUntil && this.recent < this.limits.callsPerMinute && this.isAvailable) {
+            const candidates = this.queue.filter(request => this.mayInterfere(request));
+            if (candidates.length === 0) {
+                break;
+            }
+            const next = candidates.reduce((best, request) => (request.urgency > best.urgency ? request : best));
             if (this.running.size >= this.limits.concurrency) {
                 // somebody who is waiting for an answer goes before somebody who is just musing
                 const least = [...this.running.values()].reduce((least, running) => (running.request.urgency < least.request.urgency ? running : least));
-                if (next.urgency - least.request.urgency < ThinkTank.MUCH) {
+                if (!ThinkTank.goesBefore(next.urgency, least.request.urgency)) {
                     break;
                 }
                 this.drop(least);
@@ -202,6 +238,14 @@ export default class ThinkTank {
                 next.done(null);
             }
         }
+    }
+
+    /**
+     * A slow model on somebody's own computer remembers what it read last. As long as that is a conversation the next
+     * answer takes seconds, but after a thought of somebody else it has to read everything again. So musings wait.
+     */
+    private mayInterfere({ who, urgency }: Request): boolean {
+        return urgency >= ThinkTank.PRESSING || who === this.engaged.who || Date.now() >= this.engaged.until || this.limits.concurrency > 1 || this.pace < ThinkTank.SLOW;
     }
 
     /** Has somebody put in words what they want to think about. */
@@ -224,7 +268,11 @@ export default class ThinkTank {
         let thought: Thought | null = null;
         try {
             thought = await model.think(prompt, signal);
-            this.account(thought, started);
+            if (prompt.isRehearsal) {
+                this.lastAnswer = Date.now();
+            } else {
+                this.account(thought, started);
+            }
             this.refused.clear();
             if (this.failures > 0) {
                 this.failures = 0;
@@ -238,6 +286,9 @@ export default class ThinkTank {
             if (!running.controller.signal.aborted) {
                 this.fail(model, request.who, err);
             }
+        }
+        if (request.urgency >= ThinkTank.PRESSING) {
+            this.reserve(request.who);
         }
         if (this.running.get(request.who) === running) {
             this.running.delete(request.who);

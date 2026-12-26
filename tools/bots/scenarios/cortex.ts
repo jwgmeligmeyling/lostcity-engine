@@ -7,7 +7,7 @@ import { mentions } from '#/bots/cortex/people.js';
 import type { ToolCall } from '#/bots/llm/Model.js';
 import ThinkTank from '#/bots/llm/ThinkTank.js';
 import { rest } from '#/bots/nervous/Flow.js';
-import type { Scenario } from '#tools/bots/harness.js';
+import { inOneText, type Scenario } from '#tools/bots/harness.js';
 
 const LUMBRIDGE: [number, number] = [3222, 3218];
 
@@ -98,9 +98,13 @@ const scenarios: Scenario[] = [
         name: 'cortex: stays out of what is said to somebody else',
         run: async lab => {
             const seen: string[] = [];
+            const takers: Set<string> = new Set();
             lab.tune(prompt => {
                 seen.push(prompt.situation);
-                return [];
+                if (/says to [a-z ]+: "Any1 selling feathers/.test(prompt.situation)) {
+                    takers.add(prompt.character.match(/^Your name is ([^.]+)/)![1]);
+                }
+                return /says to (you|nobody in particular): "(?!Sold)/.test(prompt.situation) ? 'sold them all sry' : [];
             });
             for (const [i, name] of ['Moon Looter', 'Mithblade9', 'Willow Will', 'Iron Izzy', 'Bones4u'].entries()) {
                 await lab.spawn({ name, at: [3220 + i, 3218], activity: 'hanging out', persona: { home: 'lumbridge', chatty: 1 } });
@@ -112,7 +116,12 @@ const scenarios: Scenario[] = [
             assert.equal(seen.filter(text => text.includes('says to nobody in particular')).length, 0, 'a bystander thinks it is about them');
 
             human.mouth.say('anybody selling bow strings?');
-            await lab.expect('somebody who feels addressed', () => seen.some(text => text.includes('says to nobody in particular')), 60);
+            await lab.expect('an answer from whoever they were talking with', () => seen.some(text => text.includes('says to you: "Anybody selling bow strings?"')), 60);
+            await lab.run(200);
+            human.mouth.say('any1 selling feathers then?');
+            await lab.run(20);
+            // whoever is closest, and maybe one who can not keep their mouth shut
+            assert(takers.size >= 1 && takers.size <= 2, `${[...takers].join(', ')} respond`);
         }
     },
     {
@@ -185,7 +194,7 @@ const scenarios: Scenario[] = [
                     label: 'a slow model',
                     think: (prompt, signal) =>
                         new Promise((resolve, reject) => {
-                            if (prompt.situation.includes('says to you')) {
+                            if (inOneText(prompt).situation.includes('says to you')) {
                                 resolve({ calls: [{ name: 'say', input: { text: 'hey' } }], usage: { input: 0, cached: 0, output: 0 } });
                             }
                             signal.addEventListener('abort', () => {
@@ -225,8 +234,10 @@ const scenarios: Scenario[] = [
             const tank = new ThinkTank(
                 {
                     label: 'a busy model',
-                    think: ({ situation }) =>
-                        situation === '' ? new Promise(resolve => (release = () => resolve({ calls: [], usage }))) : Promise.resolve({ calls: situation.includes('says to you') ? [{ name: 'say', input: { text: 'hey' } }] : [], usage })
+                    think: prompt =>
+                        prompt.situation === ''
+                            ? new Promise(resolve => (release = () => resolve({ calls: [], usage })))
+                            : Promise.resolve({ calls: inOneText(prompt).situation.includes('says to you') ? [{ name: 'say', input: { text: 'hey' } }] : [], usage })
                 },
                 { callsPerMinute: 1e6, concurrency: 1, dailyTokens: 0 }
             );
@@ -263,7 +274,9 @@ const scenarios: Scenario[] = [
                 human.mouth.say(line);
                 await lab.run(40);
             }
-            assert.deepEqual(bot.mouth.recent, ['answer 2', 'answer 3']);
+            // nobody looks things up forever while somebody is waiting
+            assert.deepEqual(bot.mouth.recent.slice(-2), ['answer 2', 'answer 3']);
+            assert.equal(bot.mouth.recent.length, 3);
         }
     },
     {
@@ -279,7 +292,10 @@ const scenarios: Scenario[] = [
                 await lab.run(40);
             }
             said.push(...bot.mouth.recent);
-            assert.deepEqual(said, ['ur such a nub', 'lol']);
+            assert.deepEqual(said.slice(0, 2), ['ur such a nub', 'lol']);
+            // nothing at all is not an answer either
+            assert.equal(said.length, 3);
+            assert(!said.slice(0, 2).includes(said[2]), said.join(' / '));
         }
     },
     {
@@ -329,7 +345,7 @@ const scenarios: Scenario[] = [
         run: async lab => {
             const questions: string[] = [];
             lab.tune(({ situation }) => {
-                const question = situation.match(/Grandpa Axe says to you: "([^"]+)"/)?.[1];
+                const question = situation.slice(situation.lastIndexOf('# Now')).match(/Grandpa Axe says to you: "([^"]+)"/)?.[1];
                 questions.push(...(question ? [question] : []));
                 return question ? [{ name: 'say', input: { text: `answer ${questions.length}` } }] : [];
             }, 100);
@@ -422,7 +438,7 @@ const scenarios: Scenario[] = [
         name: 'cortex: a short answer can be the right one twice',
         run: async lab => {
             const answers: [RegExp, string][] = [
-                [/mithblade hi/i, 'hey'],
+                [/to you: "mithblade hi/i, 'hey'],
                 [/like it here|and lumby/i, 'yea']
             ];
             lab.tune(({ situation }) => {
@@ -483,9 +499,7 @@ const scenarios: Scenario[] = [
                 return now.includes('Anyone selling') ? [say, lookUp] : [];
             });
             const bot = await lab.spawn({ name: 'Lobby Rob', at: LUMBRIDGE, script: () => rest(1), persona: { chatty: 1 } });
-            // in the mood to answer
-            bot.random = () => 0;
-            await lab.spawn({ name: 'Silent Sid', at: [3221, 3220], script: () => rest(1), persona: { chatty: 0 } });
+            await lab.spawn({ name: 'Silent Sid', at: [3218, 3216], script: () => rest(1), persona: { chatty: 0 } });
             const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3221], puppet: true });
             human.mouth.say('anyone selling lobs');
             await lab.expect('an answer', () => bot.mouth.recent.includes('about 200 each'), 60);
@@ -526,8 +540,9 @@ const scenarios: Scenario[] = [
             lab.manager.tank = new ThinkTank(
                 {
                     label: 'a slow model',
-                    think: ({ situation }, signal) =>
+                    think: (prompt, signal) =>
                         new Promise((resolve, reject) => {
+                            const { situation } = inOneText(prompt);
                             signal.addEventListener('abort', () => reject(new Error('dropped')));
                             seen.push(situation.slice(situation.lastIndexOf('# Now')));
                             const calls: ToolCall[] = situation.includes('says to you') ? [{ name: 'say', input: { text: 'hey' } }] : [{ name: 'look_up', input: { subject: 'lobster' } }];

@@ -320,7 +320,7 @@ const QUIRKS = [
     'You pick up {junk} from the ground and give them to the next person you see.',
     'You like telling people about bargains that they just missed.',
     'You have to know what everybody is wearing and where they got it.',
-    'You make up stories about {character}.',
+    'You like to talk about {character}.',
     'You can not resist a bet.',
     'You always take the long way round, because you do not like {monster}.',
     'You never leave for a trip without a lucky item, usually a {colour} cape.',

@@ -348,7 +348,7 @@ management.get('/bots/status', async (_req, reply) => {
     return overview(World.bots);
 });
 
-management.register(setupRoutes, { running: true });
+management.register(setupRoutes, { running: true, holdThoughts: milliseconds => World.bots?.tank.reserve('the setup page', milliseconds) });
 
 export async function startManagementWeb() {
     await management.listen({ port: Environment.web.managementPort, host: '0.0.0.0' });

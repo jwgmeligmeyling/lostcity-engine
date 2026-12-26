@@ -64,6 +64,23 @@ export interface Scenario {
     run: (lab: Lab) => Promise<void>;
 }
 
+/** Writes the conversation down below the situation, with what the thought is about under "# Now". Easier to look something up in. */
+export function inOneText(prompt: Prompt): Prompt {
+    const { talk = [], partner } = prompt;
+    const lines = talk.map(({ mine, text }) => {
+        const [, how, heard] = text.match(/^\((whispers|to everybody around)\) ([^]*)$/) ?? [];
+        if (mine) {
+            return `you: ${text}`;
+        }
+        if (how) {
+            return how === 'whispers' ? `${partner} whispered to you: "${heard}"` : `${partner} says to nobody in particular: "${heard}"`;
+        }
+        return text.startsWith('(') ? text.replace(/^\(|\)$/g, '') : `${partner} says to you: "${text}"`;
+    });
+    const now = talk.findLastIndex(({ mine }) => mine) + 1;
+    return { ...prompt, situation: [prompt.situation, ...(now > 0 ? ['', '# What you just said to each other', ...lines.slice(0, now)] : []), '', '# Now', ...lines.slice(now)].join('\n') };
+}
+
 /** Boots a private world without network, as fast as the machine allows. Accounts are kept in a temporary folder. */
 export class Lab {
     manager: BotManagerType;
@@ -96,15 +113,17 @@ export class Lab {
     /**
      * Replaces the language model by a function that gets to see the prompt and returns the tools to call, so that a
      * scenario can check what happens with a decision without depending on the mood of a real model. Null turns it off.
-     * Answers after a number of ticks.
+     * Answers after a number of ticks. It reads the conversation as a part of the situation. What it writes is a string,
+     * and it only gets to choose from a list what comes of its words when it wants to.
      */
-    tune(think: ((prompt: Prompt) => ToolCall[]) | null, ticks: number = 0): void {
+    tune(think: ((prompt: Prompt) => ToolCall[] | string) | null, ticks: number = 0, { followsUp = false }: { followsUp?: boolean } = {}): void {
         const model = think && {
             label: 'a script',
             think: async (prompt: Prompt) => {
-                const calls = think(prompt);
+                const isFollowUp = prompt.talk?.at(-1)?.text.startsWith('(What do you do now?') ?? false;
+                const answer = isFollowUp && !followsUp ? '1' : think(inOneText(prompt));
                 await this.run(ticks);
-                return { calls, usage: { input: 0, cached: 0, output: 0 } };
+                return { ...(typeof answer === 'string' ? { text: answer, calls: [] } : { calls: answer }), usage: { input: 0, cached: 0, output: 0 } };
             }
         };
         this.manager.tank = new ThinkTank(model, { callsPerMinute: 1e6, concurrency: 100, dailyTokens: 0 });

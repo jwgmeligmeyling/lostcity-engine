@@ -3,11 +3,15 @@ import { SPOTS } from '#/bots/atlas/spots.js';
 import type Bot from '#/bots/Bot.js';
 import { ago, clock, TICK } from '#/bots/clock.js';
 import { distance } from '#/bots/body/Eyes.js';
+import Journal, { type Entry } from '#/bots/cortex/Journal.js';
+import { isHuman } from '#/bots/cortex/people.js';
 import { npcName, varpId } from '#/bots/ids.js';
+import { describeMonsters } from '#/bots/lore/danger.js';
 import Lexicon from '#/bots/lore/lexicon.js';
 import { worth, writePrice } from '#/bots/lore/prices.js';
 import { TOWNS } from '#/bots/nav/places.js';
 import { describeDebt, ownedOf, shareOf } from '#/bots/skills/deals.js';
+import { describeSpare, isHelpful, isNewcomer, spareFor } from '#/bots/skills/kit.js';
 import { describeTable } from '#/bots/skills/trade.js';
 import InvType from '#/cache/config/InvType.js';
 import ObjType from '#/cache/config/ObjType.js';
@@ -127,6 +131,16 @@ function writeHistory(entries: readonly { at: number; text: string }[]): string[
     return lines;
 }
 
+/** What we have for somebody who could use a hand, so that we do not have to think of that ourselves. */
+function describeSpares(bot: Bot, other: Player): string[] {
+    const name = other.displayName;
+    const spare = isHuman(other) && isNewcomer(bot, other) ? describeSpare(bot, spareFor(bot, other)) : '';
+    return [
+        ...(isHelpful(bot, other) ? [`${name} just started playing. You remember what that was like, so when ${name} asks for help you say yes, whatever mood you are in.`] : []),
+        ...(spare ? [`Things that you do not need and ${name} could use: ${spare}.`] : [])
+    ];
+}
+
 /** Everything we know about somebody that can not be seen from here, and what we said to each other before what just happened. */
 function describeBond(bot: Bot, name: string, before: number): string[] {
     const { memory, eyes } = bot;
@@ -157,16 +171,16 @@ function describeBond(bot: Bot, name: string, before: number): string[] {
 }
 
 /**
- * Everything a bot is aware of at this moment, for the language model to read. What it could go and do is a long list,
- * so that is only there when there is something to decide.
+ * Everything a bot is aware of at this moment, for the language model to read. What was said to somebody that it is
+ * `about`, or by them, since a certain moment is left out: that is a part of the conversation itself.
  */
-export function describeSituation(bot: Bot, reason: string, { isDeciding = false, about = null }: { isDeciding?: boolean; about?: string | null } = {}): string {
-    const { player, pack, eyes, life, party, mouth, cortex, memory } = bot;
+export function describeSituation(bot: Bot, { about = null, before = Infinity }: { about?: string | null; before?: number } = {}): string {
+    const { player, pack, eyes, life, party, cortex, memory } = bot;
     const lines: string[] = [];
 
     lines.push('# You');
     lines.push(`You are ${bot.loggedInAt === -1 ? '' : `${whereabouts(player)}, `}${party.doing ?? life.doing}${life.activity && !party.doing ? ` (started ${ago(clock.now() - (World.currentTick - life.since) * TICK)})` : ''}.`);
-    if (bot.mind.focus && bot.mind.focus.name !== 'life' && bot.mind.focus.name !== 'company') {
+    if (bot.mind.focus && bot.mind.focus.name !== 'life' && bot.mind.focus.name !== 'company' && bot.mind.focus.name !== 'talking') {
         lines.push(`Right now you are interrupted by something else: ${bot.mind.focus.name}.`);
     }
     const table = describeTable(bot);
@@ -184,44 +198,34 @@ export function describeSituation(bot: Bot, reason: string, { isDeciding = false
     const people = eyes
         .players()
         .sort((a, b) => interest(b) - interest(a) || eyes.distanceTo(a) - eyes.distanceTo(b))
-        .slice(0, 8);
+        .slice(0, 6);
     lines.push('', '# Around you');
     lines.push(...(people.length > 0 ? people.map(other => describePlayer(bot, other)) : ['There is nobody else.']));
-    const monsters = new Map<string, number>();
-    for (const npc of eyes.npcs(npc => eyes.distanceTo(npc) <= 10)) {
-        const name = `${npcName(npc.type).toLowerCase()}`;
-        monsters.set(name, (monsters.get(name) ?? 0) + 1);
-    }
-    if (monsters.size > 0) {
-        lines.push(`Characters of the game itself: ${[...monsters].map(([name, count]) => (count > 1 ? `${count}x ${name}` : name)).join(', ')}.`);
+    const partner = somebody === null ? null : (people.find(other => other.displayName === somebody) ?? null);
+    const monsters = describeMonsters(bot, partner);
+    if (monsters.length > 0) {
+        lines.push(`Characters of the game itself: ${monsters.join(', ')}.`);
     }
 
     // whatever is in the journal does not have to be told twice
-    const recently = cortex.journal.recent()[0]?.at ?? Infinity;
+    const isNew = ({ at, talk }: Entry) => at < before && !(talk && talk.who === somebody);
+    const happened = cortex.journal.recent().filter(isNew);
+    const recently = Math.min(before, happened[0]?.at ?? Infinity);
     const events = memory.recentEvents(4, recently);
     if (events.length > 0) {
         lines.push('', '# Earlier', ...writeHistory(events.map(({ at, text }) => ({ at, text: `you ${text}` }))));
     }
     if (somebody) {
-        lines.push(...describeBond(bot, somebody, recently));
+        lines.push(...describeBond(bot, somebody, before));
     }
-    const happened = cortex.journal.read();
+    if (partner) {
+        lines.push(...describeSpares(bot, partner));
+    }
     if (happened.length > 0) {
-        lines.push('', '# What happened, oldest first', ...happened.map(entry => `- ${entry}`));
+        lines.push('', '# What happened lately, oldest first', ...happened.slice(-10).map(entry => `- ${Journal.write(entry)}`));
     }
-    if (mouth.pending.length > 0) {
-        lines.push(`You are still typing: ${mouth.pending.join(' / ')}`);
+    if (about !== null) {
+        lines.push('', `From here on you read what ${about} types, and you write what you type back.`);
     }
-
-    const options = isDeciding ? life.options().slice(0, 10) : [];
-    if (options.length > 0) {
-        lines.push('', '# Things you could go and do (tool: do)');
-        for (const { activity } of options) {
-            const targets = activity.targets?.(bot).slice(0, 4) ?? [];
-            lines.push(`- ${activity.name}${targets.length > 0 ? `: ${targets.join(', ')}` : ''}`);
-        }
-    }
-
-    lines.push('', '# Now', reason);
     return lines.join('\n');
 }

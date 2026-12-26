@@ -1,7 +1,7 @@
 import type Bot from '#/bots/Bot.js';
 import { findPlayer } from '#/bots/cortex/people.js';
 import { whereabouts } from '#/bots/cortex/situation.js';
-import { did, didNot, learned, Outcome, parameters, text, Tool } from '#/bots/cortex/Tool.js';
+import { did, didNot, learned, Outcome, parameters, PLAYER, SAY, text, Tool } from '#/bots/cortex/Tool.js';
 import { npcDebugName } from '#/bots/ids.js';
 import Lexicon from '#/bots/lore/lexicon.js';
 import { canBeFought, isClaimed, isDown, isMulti, isOccupied, nameOf, objection, opponentOf, threat } from '#/bots/party/assist.js';
@@ -23,15 +23,15 @@ function goAlongWith(bot: Bot, other: Player, options: { lead?: boolean; joins: 
 
 const teamUp: Tool = {
     name: 'team_up',
-    description:
-        'Do things together with another player from now on: go where they go, fight what they fight, work next to them, share food. All of that goes by itself, until one of you leaves. Use it when somebody asked you to come along, follow or help them and you feel like it, or when they agreed to come with you.',
+    description: 'Go along with them from now on: go where they go, fight what they fight, help them, share food. For when they want you to come, follow, help or do something together.',
     parameters: parameters(
         {
-            player: text('Name of the player.'),
-            plan: text('What you are going to do together, if you agreed on that, for example "hunt blue dragons". You bring what that takes.'),
-            leader: text('Who decides where to go: "them" when you go along with them, "you" when they come along with you. Leave out for "them".', ['them', 'you'])
+            ...SAY,
+            plan: text('What you are going to do together, for example "hunt blue dragons".'),
+            leader: text('Who decides where to go. "you" when they come along with you.', ['them', 'you']),
+            ...PLAYER
         },
-        'player'
+        'say'
     ),
     run(bot, input) {
         const other = findPlayer(bot, input.text('player'), true);
@@ -62,6 +62,7 @@ const teamUp: Tool = {
 
 const follow: Tool = {
     name: 'follow',
+    hidden: true,
     description: 'Walk behind another player wherever they go, for example because they want to show you something. When you want to fight or work together, use team_up instead.',
     parameters: parameters({ player: text('Name of the player.') }, 'player'),
     run(bot, input) {
@@ -97,8 +98,8 @@ function attackPlayer(bot: Bot, other: Player): Outcome {
 
 const attack: Tool = {
     name: 'attack',
-    description: 'Attack a monster close to you, or a player when you are in the wilderness. The others in your team help you with it. To kill monsters for a longer time, use "do" with combat.',
-    parameters: parameters({ target: text('Name of the monster or player.') }, 'target'),
+    description: 'Attack one monster close to you, or a player in the wilderness.',
+    parameters: parameters({ ...SAY, target: text('Name of the monster or player.') }, 'target'),
     run(bot, input) {
         const wanted = input.text('target');
         const { eyes, party } = bot;
@@ -136,8 +137,8 @@ const attack: Tool = {
 
 const leaveTeam: Tool = {
     name: 'leave_team',
-    description: 'Stop going along with the others and go your own way again. Say something to them before you leave.',
-    parameters: parameters({}),
+    description: 'Stop going along with them and go your own way again.',
+    parameters: parameters({ ...SAY }, 'say'),
     run(bot) {
         const names = [...bot.party.members];
         if (names.length === 0) {

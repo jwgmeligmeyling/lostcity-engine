@@ -37,124 +37,43 @@ const ODDS: Record<Archetype, Partial<Record<keyof typeof HANDS, number>>> = {
     legend: { quick: 30, brisk: 20, careful: 50 }
 };
 
-const SHORTHAND = [
-    'u',
-    'ur',
-    'r',
-    'y',
-    'k',
-    'plz',
-    'pls',
-    'thx',
-    'ty',
-    'np',
-    'm8',
-    'l8r',
-    'gr8',
-    'w8',
-    'b4',
-    '2day',
-    '2nite',
-    'ne1',
-    'any1',
-    'some1',
-    'sum1',
-    'cuz',
-    'cos',
-    'coz',
-    'wat',
-    'wut',
-    'wot',
-    'wats',
-    'wanna',
-    'gonna',
-    'gimme',
-    'rly',
-    'srsly',
-    'dunno',
-    'nvm',
-    'bout',
-    'da',
-    'dat',
-    'dis',
-    'dnt',
-    'cya',
-    'g2g',
-    'brb',
-    'tho',
-    'prob',
-    'def',
-    'ofc',
-    'alrite',
-    'yea',
-    'yh',
-    'nah',
-    'ya',
-    'yep',
-    'yup',
-    'jk',
-    'idk',
-    'btw',
-    'omg',
-    'wth',
-    'lvl',
-    'exp',
-    'gp',
-    'mats',
-    'fav',
-    'pic',
-    'soz',
-    'ta'
-];
-
-const MISTAKES = [
-    'varock',
-    'falidor',
-    'lumbrige',
-    'edgvile',
-    'armer',
-    'sheild',
-    'amulat',
-    'neclace',
-    'essance',
-    'theif',
-    'definatly',
-    'wierd',
-    'awsome',
-    'alot',
-    'becuase',
-    'freind',
-    'recieve',
-    'thier',
-    'beleive',
-    'tommorow',
-    'probly',
-    'realy',
-    'wich',
-    'untill',
-    'allready',
-    'happend',
-    'sumthing',
-    'minning',
-    'smitting',
-    'lobstar',
-    'sowrd',
-    'skelaton',
-    'wizzard',
-    'dragen',
-    'strenth',
-    'attak',
-    'wepon',
-    'sellin',
-    'expencive',
-    'gaurd',
-    'exept',
-    'greatfull',
-    'allways',
-    'preist',
-    'potatos',
-    'peice'
-];
+/** How people write what. Only words that can take the place of another one: a model that is told to say "alrite" says it in every line. */
+const SHORTHAND: Record<string, string> = {
+    u: 'you',
+    ur: 'your',
+    r: 'are',
+    y: 'why',
+    plz: 'please',
+    pls: 'please',
+    thx: 'thanks',
+    ty: 'thank you',
+    l8r: 'later',
+    gr8: 'great',
+    w8: 'wait',
+    b4: 'before',
+    '2day': 'today',
+    '2nite': 'tonight',
+    ne1: 'anyone',
+    any1: 'anyone',
+    some1: 'someone',
+    sum1: 'someone',
+    cuz: 'because',
+    cos: 'because',
+    coz: 'because',
+    wat: 'what',
+    wut: 'what',
+    wot: 'what',
+    wats: 'what is',
+    wanna: 'want to',
+    gonna: 'going to',
+    rly: 'really',
+    da: 'the',
+    dat: 'that',
+    dis: 'this',
+    dnt: 'do not',
+    tho: 'though',
+    lvl: 'level'
+};
 
 const SMILEYS = [':)', ':D', ':P', '=)', '=D', '=P', ';)', ':(', 'xD', ':o', ':S', '(:', ':))', '8)', ':]'];
 
@@ -187,16 +106,7 @@ const LENGTHS: [limit: number, text: string[]][] = [
             'You always add something to what others say.'
         ]
     ],
-    [
-        2,
-        [
-            'You are a chatterbox and tell people more than they asked for.',
-            'You talk in long lines, and rarely let one go unanswered.',
-            'You ramble and jump from one thing to the next.',
-            'You think out loud, so everybody knows what you are doing.',
-            'You ask a lot of questions and wait for few answers.'
-        ]
-    ]
+    [2, ['You are a chatterbox and tell people more than they asked for.', 'You talk in long lines, and rarely let one go unanswered.', 'You like to know everything about others.']]
 ];
 
 const TONES = [
@@ -208,7 +118,6 @@ const TONES = [
     'polite',
     'boastful',
     'curious',
-    'dramatic',
     'laid back',
     'blunt',
     'enthusiastic',
@@ -217,7 +126,6 @@ const TONES = [
     'warm',
     'nervous',
     'matter-of-fact',
-    'mysterious',
     'impatient',
     'silly',
     'gentle',
@@ -229,38 +137,25 @@ const TONES = [
 ];
 
 const HABITS = [
-    'You often start a line with "so" or "well".',
-    'You end half of your lines with a question.',
     'You say the names of people when you talk to them, but shortened.',
     'You leave out little words like "the" and "a".',
     'You leave out "I" and start with the verb.',
-    'You repeat the last word of somebody else when you are surprised.',
     'You write numbers as digits and amounts as 5k or 2m.',
     'You drop the g at the end of words like minin and fishin.',
-    'You use the same word twice when you mean it, like very very.',
-    'You say "or something" a lot.',
-    'You like to put "actually" in places where it does not belong.',
-    'You use "xx" when you like somebody.',
-    'You write words the way they sound.',
-    'You often correct yourself with a star and the right word.',
-    'You trail off instead of finishing a thought.',
-    'You start with a greeting, always, even in a hurry.',
     'You never greet anybody, you just start talking.',
-    'You use old fashioned words for fun now and then.',
     'You shorten the names of places and things: varrock is vrock, scimitar is scimmy.',
-    'You use words of your own for things, and expect people to understand.',
     'You type a lone "?" when you do not follow.',
-    'You type "hmm" while you think.',
-    'You say "ok" to nearly everything.',
-    'You agree with "same" and "true" more than with yes.',
-    'You exaggerate all numbers.',
     'You use British words like cheers, reckon and bloke.',
-    'You like to answer with a joke first and the real answer after.',
-    'You talk about yourself by your own name when you are joking.',
     'You never use smileys and find them childish.'
 ];
 
 const list = (words: string[]): string => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
+
+/** "You write u for you and wat for what." */
+function shortened(words: readonly string[]): string {
+    const known = words.filter(word => word in SHORTHAND && !words.some(other => other < word && SHORTHAND[other] === SHORTHAND[word]));
+    return `You write ${list((known.length > 0 ? known : ['u', 'r']).map(word => `${word} for ${SHORTHAND[word]}`))}.`;
+}
 
 function spelling(hand: Hand): string[] {
     const sentences: string[] = [];
@@ -268,8 +163,7 @@ function spelling(hand: Hand): string[] {
     const sloppy = chance(hand.mistakes);
 
     if (short) {
-        const examples = list(shuffle(SHORTHAND).slice(0, between(3, 5)));
-        sentences.push(pick([`You cut words short: ${examples}.`, `You write things like ${examples}.`, `You are too lazy for whole words, so it is ${examples}.`, `Your lines are full of ${examples}.`]));
+        sentences.push(shortened(shuffle(Object.keys(SHORTHAND)).slice(0, between(3, 5))));
     } else {
         sentences.push(
             pick([
@@ -282,17 +176,7 @@ function spelling(hand: Hand): string[] {
         );
     }
     if (sloppy) {
-        const examples = list(shuffle(MISTAKES).slice(0, between(2, 3)));
-        sentences.push(
-            pick([
-                `You can not spell and do not care: ${examples}.`,
-                `You make spelling mistakes like ${examples}, and never fix them.`,
-                `You always get the same words wrong, such as ${examples}.`,
-                'You type so fast that letters end up in the wrong order, and you do not go back.',
-                'You hit the wrong keys all the time and only sometimes correct it.',
-                'You forget letters, and spaces too.'
-            ])
-        );
+        sentences.push(pick(['You make spelling mistakes and do not care.', 'You can not spell, and never fix it.', 'You make a typo now and then.']));
     } else if (!short) {
         sentences.push(pick(['Your spelling is good.', 'You make a typo now and then, like everybody.', 'You care about spelling, but you do not correct others.', 'You spell well for somebody who types this fast.']));
     }
@@ -301,14 +185,13 @@ function spelling(hand: Hand): string[] {
 
 function punctuation(hand: Hand): string {
     if (chance(hand.shouts)) {
-        return pick(['You use far too many exclamation marks!!!', 'Everything you say ends with an exclamation mark!', 'You put ?? behind every question and !! behind everything else.', 'When you are excited you hammer on the exclamation mark.']);
+        return pick(['You like exclamation marks!', 'You put ?? behind every question and !! behind everything else.', 'When you are excited you hammer on the exclamation mark.']);
     }
     return pick([
         'You use no punctuation at all.',
         'You never type a full stop, and seldom a question mark.',
         'You only use question marks, never full stops.',
         'You use commas and question marks, but no full stop at the end.',
-        'You put dots between everything... like this...',
         'You use double question marks when you want an answer.',
         'You leave out every apostrophe.',
         'You use punctuation, but only in longer lines.'
@@ -321,18 +204,67 @@ function feeling(hand: Hand): string {
         return pick([
             `You laugh with ${list(laugh)} and do not use smileys.`,
             `A joke gets nothing more than ${laugh[0]} from you.`,
-            `You put ${laugh[0]} behind things that are not funny at all.`,
             'You hardly ever laugh in chat, so it means something when you do.',
-            `You say ${laugh[0]} a lot.`
+            `You say ${laugh[0]} when something is funny.`
         ]);
     }
     const smileys = list(shuffle(SMILEYS).slice(0, between(1, 2)));
     return pick([
-        `You use ${smileys} a lot, and ${laugh[0]} when something is funny.`,
+        `You use ${smileys} now and then, and ${laugh[0]} when something is funny.`,
         `Your smiley is ${smileys}, and you laugh with ${list(laugh)}.`,
         `You end friendly lines with ${smileys}.`,
         `You soften things with ${smileys} or with ${laugh[0]}.`
     ]);
+}
+
+/** What makes a small model say things that are not true, things that make no sense, or the same thing in every line. */
+const QUIRKS = new RegExp(
+    `You (?:${[
+        'exaggerate all numbers',
+        'say "ok" to nearly everything',
+        'start with a greeting, always',
+        'use words of your own',
+        'talk about yourself by your own name',
+        'often correct yourself with a star',
+        'repeat the last word',
+        'say "or something"',
+        'like to put "actually"',
+        'often start a line with "so"',
+        'use "xx"',
+        'like to answer with a joke first',
+        'end half of your lines with a question',
+        'think out loud, so everybody',
+        'ramble and jump',
+        'put dots between everything',
+        'use the same word twice',
+        'write words the way they sound',
+        'trail off instead',
+        'use old fashioned words',
+        'type "hmm"',
+        'put \\S+ behind things that are not funny',
+        'type so fast that letters',
+        'hit the wrong keys',
+        'forget letters',
+        'write heyyy',
+        'agree with "same"',
+        'use far too many exclamation marks',
+        'ask a lot of questions'
+    ].join('|')})[^.!]*(?:\\.\\.\\.[^.!]*)*[.!]+ ?`,
+    'g'
+);
+
+/** Takes the edges off how somebody talks, for those who were here before we knew what a small model makes of it. */
+export function soften(voice: string): string {
+    return voice
+        .replace(QUIRKS, '')
+        .replace(/(?:You cut words short:|You write things like|You are too lazy for whole words, so it is|Your lines are full of) ([^.]+)\./g, (_, words: string) => shortened(words.split(/, | and /)))
+        .replace(/(?:You can not spell and do not care:|You make spelling mistakes like|You always get the same words wrong, such as) [^.]+\./g, 'You make spelling mistakes.')
+        .replace(/Everything you say ends with an exclamation mark! ?/g, '')
+        .replace(/\b(You (?:use|say) \S+(?: and \S+)?) a lot\b/g, '$1 now and then')
+        .replace(/like yesss and woooot/g, 'like yesss')
+        .replace(/\bdramatic\b/g, 'lively')
+        .replace(/\bmysterious\b/g, 'calm')
+        .trim();
 }
 
 /** How somebody talks, for the language model to imitate. */
@@ -343,7 +275,7 @@ export function describeVoice(archetype: Archetype, chatty: number, friendly: nu
 
     const extras: string[] = [];
     if (chance(hand.stretches)) {
-        extras.push(pick(['You stretch words when you mean them: nooo, pleaaase, sooo.', 'You add letters to words when you are happy, like yesss and woooot.', 'You write heyyy with at least three letters y.']));
+        extras.push(pick(['You stretch a word when you mean it, like nooo or pleaaase.', 'You add letters to words when you are very happy, like yesss.']));
     }
     if (chance(hand.splits)) {
         extras.push(pick(['You break one thought into two or three lines.', 'You press enter halfway through a sentence and finish it in the next line.', 'You often send a second line because you forgot something.']));

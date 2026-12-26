@@ -14,6 +14,8 @@ export interface SetupOptions {
     running: boolean;
     startError?: string;
     onStart?: () => void;
+    /** Keeps the players of a running world away from the language model for so many milliseconds. */
+    holdThoughts?: (milliseconds: number) => void;
 }
 
 function getLanAddresses(): string[] {
@@ -128,7 +130,7 @@ export async function setupRoutes(fastify: FastifyInstance, options: SetupOption
     });
 
     fastify.post('/setup/test-llm', async req => {
-        return testLanguageModel(restoreApiKey(normalizeWorldConfig({ bots: { llm: req.body } })).bots.llm);
+        return testLanguageModel(restoreApiKey(normalizeWorldConfig({ bots: { llm: req.body } })).bots.llm, options.holdThoughts);
     });
 
     fastify.post('/setup/llm-models', async req => {

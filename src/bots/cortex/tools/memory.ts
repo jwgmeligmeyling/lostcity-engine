@@ -1,10 +1,11 @@
 import { findAcquaintance, findPlayer } from '#/bots/cortex/people.js';
-import { did, didNot, parameters, text, Tool } from '#/bots/cortex/Tool.js';
+import { did, didNot, parameters, PLAYER, SAY, text, Tool } from '#/bots/cortex/Tool.js';
 import World from '#/engine/World.js';
 import { toBase37 } from '#/util/JString.js';
 
 const remember: Tool = {
     name: 'remember',
+    hidden: true,
     description: 'Remember something for later: a fact about a player, or what you are working towards yourself.',
     parameters: parameters(
         {
@@ -34,8 +35,8 @@ const remember: Tool = {
 
 const befriend: Tool = {
     name: 'add_friend',
-    description: 'Put a player on your friends list, so that you can see when they are online. For people you like and have talked with for a while.',
-    parameters: parameters({ player: text('Name of the player.') }, 'player'),
+    description: 'Put them on your friends list, when you like them.',
+    parameters: parameters({ ...SAY, ...PLAYER }, 'say'),
     run(bot, input) {
         const player = findPlayer(bot, input.text('player'), true);
         if (!player) {

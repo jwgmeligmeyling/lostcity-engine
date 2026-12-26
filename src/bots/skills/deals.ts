@@ -1,5 +1,7 @@
 import type Bot from '#/bots/Bot.js';
 import { Urgency } from '#/bots/cortex/Cortex.js';
+import { clock } from '#/bots/clock.js';
+import { isBusiness, SHARE, wishIn } from '#/bots/cortex/hints.js';
 import { isHuman } from '#/bots/cortex/people.js';
 import { objId } from '#/bots/ids.js';
 import Lexicon, { Goods } from '#/bots/lore/lexicon.js';
@@ -9,6 +11,7 @@ import { Priority } from '#/bots/nervous/Mind.js';
 import { pursuers } from '#/bots/party/assist.js';
 import { closeBank, deposit, openBank, withdraw } from '#/bots/skills/bank.js';
 import { undress } from '#/bots/skills/gear.js';
+import { presentFor } from '#/bots/skills/kit.js';
 import { Deal, hasAccepted, noteOf, offerOf, plainOf, Stack, tally, trade, tradePartner, TradeResult } from '#/bots/skills/trade.js';
 import ObjType from '#/cache/config/ObjType.js';
 import type Player from '#/engine/entity/Player.js';
@@ -30,9 +33,15 @@ interface Session {
     theirs: Stack[];
     /** Situations we have thought about already. */
     considered: Set<string>;
+    /** Whether they come to buy something, so that what they put up is not a present. */
+    isSale: boolean;
+    /** When they asked for a trade while we were at it already. */
+    askedAt: number;
 }
 
 const sessions: WeakMap<Bot, Session> = new WeakMap();
+/** By username: when we last made a deal with somebody. */
+const history: WeakMap<Bot, Map<string, number>> = new WeakMap();
 
 const PATIENCE = 100;
 
@@ -47,18 +56,21 @@ export function dealingWith(bot: Bot): string | null {
     return sessionOf(bot)?.partner ?? null;
 }
 
+/** When we last traded something with somebody. What they asked for before that is settled. */
+export const lastDealWith = (bot: Bot, { username }: Player): number => history.get(bot)?.get(username) ?? 0;
+
 /**
  * Offers a deal to somebody, or answers their request. While we are already trading with them this changes what we are
  * willing to do, which is how haggling works: the window stays open.
  */
-export function propose(bot: Bot, partner: Player, terms: Terms): void {
+export function propose(bot: Bot, partner: Player, terms: Terms, isSale: boolean = false): void {
     const session = sessionOf(bot);
     if (session?.partner === partner.username) {
         session.terms = terms;
         session.considered.clear();
         return;
     }
-    const next: Session = { name: `trading with ${partner.displayName}`, partner: partner.username, terms, theirs: [], considered: new Set() };
+    const next: Session = { name: `trading with ${partner.displayName}`, partner: partner.username, terms, theirs: [], considered: new Set(), isSale, askedAt: 0 };
     sessions.set(bot, next);
     bot.mind.interrupt({
         name: next.name,
@@ -77,23 +89,76 @@ function callOff({ cortex }: Bot, partner: Player, why: string): void {
 }
 
 /**
- * Deals with a request without thinking about it. True when there is nothing left to decide: we were already doing
- * business with them, or there is no language model, in which case we just see what they have for us.
+ * Deals with a request without thinking about it. True when there is nothing left to decide. A human who wants to trade
+ * gets a trade window at once, like everybody does: it commits us to nothing, and what goes in it is something to think
+ * about while it is open. When they asked for something that we can miss, we know already. Somebody who comes to a seller
+ * wants to buy something.
  */
-export function answerRequest(bot: Bot, from: string, canThink: boolean): boolean {
+export function answerRequest(bot: Bot, from: string, canThink: boolean, isSeller: boolean = false): boolean {
     const partner = bot.eyes.player(from);
     if (!partner) {
         return false;
     }
-    if (dealingWith(bot) === partner.username) {
+    const session = sessionOf(bot);
+    if (session?.partner === partner.username) {
+        session.askedAt = World.currentTick;
         return true;
     }
-    if (!canThink && isHuman(partner) && !dealingWith(bot)) {
-        propose(bot, partner, { give: [], want: [] });
+    if (!isHuman(partner) || dealingWith(bot)) {
+        return false;
+    }
+    const name = partner.displayName;
+    const { give, isShare } = isSeller ? { give: [], isShare: false } : wishOf(bot, partner);
+    if (accommodate(bot, partner, give, isSeller) && canThink) {
+        const what = Lexicon.writeGoods(give);
+        const text =
+            give.length === 0
+                ? `${name} asks for a trade and you accept it, to see what it is about. Ask what they want if you do not know`
+                : `${name} asks for a trade and you give them ${isShare ? `their share: ${what}` : `${what}, which you do not need`}. Tell them`;
+        bot.cortex.ponder(`${text}.`, Urgency.HUMAN, { delay: 1, answer: 'expected', about: name });
+    }
+    return true;
+}
+
+/** What they asked for lately, as far as we are willing to give it. */
+function wishOf(bot: Bot, partner: Player): { give: Goods[]; isShare: boolean } {
+    const lines = bot.cortex.lately(partner.displayName, lastDealWith(bot, partner));
+    const share = lines.some(line => SHARE.test(line)) ? shareOf(bot, partner.username) : [];
+    if (share.length > 0) {
+        return { give: share, isShare: true };
+    }
+    // "got any spare gear" is over when they say "ill sell u my lobs" after that
+    const last = lines.findLast(line => wishIn(line) !== null || isBusiness(line));
+    const wish = last === undefined ? null : wishIn(last);
+    return { give: wish ? presentFor(bot, partner, wish) : [], isShare: false };
+}
+
+/** Starts or changes a trade in which we give something. False when they have to wait for it, which we have told them then. */
+function accommodate(bot: Bot, partner: Player, give: Goods[], isSale: boolean = false): boolean {
+    propose(bot, partner, { give, want: [] }, isSale);
+    if (carries(bot, give)) {
         return true;
     }
+    // they see us walk away from a trade that they asked for, so this can not wait
+    bot.mouth.say(bot.pick(FETCHING), { about: { name: partner.displayName, at: World.currentTick, after: null, overheard: null } });
     return false;
 }
+
+/** Somebody who we are trading with says something. When nothing is on the table yet and they ask for something, then that is what it is about. */
+export function reconsider(bot: Bot, partner: Player): void {
+    const session = sessionOf(bot);
+    const isEmpty = session?.partner === partner.username && session.terms.give.length === 0 && session.terms.want.length === 0;
+    // when they have put something up it is about that, and nothing to decide without a thought
+    if (isEmpty && !session.isSale && offerOf(partner).length === 0) {
+        const { give } = wishOf(bot, partner);
+        if (give.length > 0) {
+            accommodate(bot, partner, give);
+        }
+    }
+}
+
+/** What to say to somebody who has to wait for something. */
+export const FETCHING: readonly string[] = ['sec, its in my bank', '1 sec, getting it from the bank', 'wait here, il get it from the bank', 'brb gotta get it from my bank'];
 
 // ---- what is a good deal
 
@@ -264,7 +329,7 @@ function dealOf(bot: Bot, partner: Player, session: Session): Deal {
         fair: theirs => {
             session.theirs = theirs;
             const { give, want } = session.terms;
-            return want.length > 0 ? enough(theirs, want) : give.length > 0 || isPresent(partner, theirs);
+            return want.length > 0 ? enough(theirs, want) : give.length > 0 || (!session.isSale && isPresent(partner, theirs));
         },
         patience: PATIENCE,
         onWait: (theirs, ticks, theyAccept) => consider(bot, partner, session, theirs, ticks, theyAccept)
@@ -276,14 +341,14 @@ function consider(bot: Bot, partner: Player, session: Session, theirs: Stack[], 
     const { give, want } = session.terms;
     const name = partner.displayName;
     const offer = Lexicon.writeGoods(theirs);
+    const open = give.length === 0 && want.length === 0;
     const think = (what: string, text: string) => {
         const key = `${what} ${offer}`;
         if (!session.considered.has(key)) {
             session.considered.add(key);
-            bot.cortex.ponder(`${text} (To change what you give or want, call trade again; the window stays open. To call it off, use stop.)`, isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER, { about: name });
+            bot.cortex.ponder(open && theirs.length === 0 ? text : `${text} To change what you give or want, call trade again: the window stays open. To call it off, use stop.`, isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER, { about: name });
         }
     };
-    const open = give.length === 0 && want.length === 0;
 
     if (theirs.length > 0 && want.length > 0 && !enough(theirs, want)) {
         // they may still be busy putting things up
@@ -294,14 +359,16 @@ function consider(bot: Bot, partner: Player, session: Session, theirs: Stack[], 
             );
         }
     } else if (theirs.length === 0 && (want.length > 0 || open)) {
-        if (ticks >= 25) {
+        if (ticks >= (open && isHuman(partner) ? 12 : 25)) {
             think(
                 `empty${Math.floor(ticks / 50)}`,
-                open ? `The trade window with ${name} is open, but neither of you has put anything up.` : `You are in the trade window with ${name}, waiting for ${Lexicon.writeGoods(want)}, but nothing has been put up yet.`
+                open
+                    ? `Your trade window with ${name} is open, but there is nothing in it yet. Ask what they want to have from you.`
+                    : `You are in the trade window with ${name}, waiting for ${Lexicon.writeGoods(want)}, but nothing has been put up yet.`
             );
         }
-    } else if (open && !theyAccept && ticks >= 5) {
-        think('open', `In the trade window ${name} has put up ${offer} (worth about ${writePrice(roundPrice(valueOf(theirs)))}) and waits for you to put something up.`);
+    } else if (open && (session.isSale ? ticks >= 3 : !theyAccept && ticks >= 5)) {
+        think('open', `In the trade window ${name} has put up ${offer} (worth about ${writePrice(roundPrice(valueOf(theirs)))}) and waits for you to put something up${session.isSale ? ', because you are selling' : ''}.`);
     } else if (!open && !theyAccept && ticks >= 35) {
         think('slow', `In the trade window with ${name} everything is as agreed and you have pressed accept, but ${name} has not.`);
     }
@@ -358,7 +425,9 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
                 yield* closeBank(bot);
             }
         } else if ((result === 'declined' || result === 'ignored') && hadToFight(began)) {
-            yield* until(() => !isDisturbed(), 60);
+            const closed = World.currentTick;
+            // when they ask again they want to try, whatever is after us
+            yield* until(() => !isDisturbed() || session.askedAt > closed, 60);
         } else if (result !== 'short') {
             break;
         }
@@ -376,6 +445,7 @@ function conclude(bot: Bot, partner: Player, session: Session): void {
     const loss = valueOf(give) - valueOf(session.theirs);
     const due = memory.haul.dueTo(partner.username);
     memory.meet(name);
+    history.set(bot, (history.get(bot) ?? new Map<string, number>()).set(partner.username, clock.now()));
     // what they had coming is settled first, whatever they gave us of their own accord, and only the rest is a present.
     // A good price for something else has nothing to do with it
     const isPresent = want.length === 0;

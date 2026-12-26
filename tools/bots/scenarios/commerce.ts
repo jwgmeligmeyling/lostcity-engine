@@ -278,7 +278,7 @@ const scenarios: Scenario[] = [
         name: 'commerce: refuses to be ripped off but gives small presents',
         run: async lab => {
             const { seen } = script(lab, [
-                ['carry on from there', call('trade', { player: 'Grandpa Axe', give: '3 lobster' })],
+                ['did not work', call('trade', { player: 'Grandpa Axe', give: '3 lobster' })],
                 ['says to you', call('trade', { player: 'Grandpa Axe', give: 'rune scimitar', want: '500 gp' })]
             ]);
             const bot = await spawn(lab, { name: 'Mithblade9', at: BANK, stats: FIGHTER, bank: ['coins:20000'], inv: ['rune_scimitar', 'lobster:5'], script: function* () {} });
@@ -478,7 +478,7 @@ const scenarios: Scenario[] = [
         run: async lab => {
             let ideas = 0;
             lab.tune(prompt => {
-                if (!prompt.situation.includes('Use advertise')) {
+                if (!prompt.situation.includes('keep repeating')) {
                     return [];
                 }
                 ideas++;
@@ -496,9 +496,9 @@ const scenarios: Scenario[] = [
         name: 'commerce: a human buys from a seller at the bank',
         run: async lab => {
             const { seen } = script(lab, [
-                ['Use advertise', call('advertise', { text: 'selling coal 120 ea' })],
+                ['keep repeating', call('advertise', { text: 'selling coal 120 ea' })],
                 ['says to', call('say', { text: 'k 12k' }), call('trade', { player: 'Grandpa Axe', give: '100 coal', want: '12k' })],
-                ['Use advertise', call('advertise', { text: 'selling 300 coal' })]
+                ['keep repeating', call('advertise', { text: 'selling 300 coal' })]
             ]);
             const bot = await spawn(lab, { name: 'Mithblade9', at: BANK, stats: { ...FIGHTER, smithing: 1 }, bank: ['coal:400'], activity: 'merchanting', order: { target: 'selling coal', place: 'varrock west bank' } });
             const human = await spawn(lab, { name: 'Grandpa Axe', at: [BANK[0] - 2, BANK[1]], inv: ['coins:20000'], puppet: true });

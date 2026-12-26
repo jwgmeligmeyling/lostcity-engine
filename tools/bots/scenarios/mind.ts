@@ -264,6 +264,32 @@ const scenarios: Scenario[] = [
         }
     },
     {
+        name: 'mind: a slow model stays with whoever is talking to a human',
+        run: async () => {
+            const order: string[] = [];
+            const model = { label: 'a slow model', think: async (prompt: Prompt) => (order.push(prompt.situation), { calls: [], usage: { input: 0, cached: 0, output: 0 } }) };
+            for (const [concurrency, pace, expected] of [
+                [1, 9000, ['talk', 'more talk', 'another talk']],
+                [1, 300, ['talk', 'musing', 'more talk', 'another talk']],
+                [4, 9000, ['talk', 'musing', 'more talk', 'another talk']]
+            ] as const) {
+                order.length = 0;
+                const tank = new ThinkTank(model, { callsPerMinute: 1e6, concurrency, dailyTokens: 0 });
+                Object.assign(tank.stats, { thoughts: 100, milliseconds: pace * 100 });
+                const ask = async (who: string, urgency: number, situation: string) => {
+                    tank.ask({ who, urgency, expires: Infinity, prompt: () => ({ ...PROMPT, situation }), done: () => {} });
+                    tank.tick();
+                    await new Promise(resolve => setTimeout(resolve, 1));
+                };
+                await ask('a', ThinkTank.PRESSING, 'talk');
+                await ask('b', 30, 'musing');
+                await ask('a', ThinkTank.PRESSING - 40, 'more talk');
+                await ask('c', ThinkTank.PRESSING, 'another talk');
+                assert.deepEqual(order, expected, `${concurrency} at a time, ${pace} ms`);
+            }
+        }
+    },
+    {
         name: 'mind: an answer with an error in it is not an answer',
         run: async () => {
             const ask = (answer: unknown) => {
@@ -294,7 +320,7 @@ const scenarios: Scenario[] = [
             const answer = { message: { content: '', tool_calls: [{ function: { name: 'say', arguments: { text: 'hi' } } }] }, prompt_eval_count: 4500, prompt_eval_cached_count: 3500, eval_count: 20 };
             await service(answer, async (baseUrl, received) => {
                 const ollama = new OllamaModel({ baseUrl: `${baseUrl}/v1`, model: 'some-model', apiKey: '', extra: { think: false, options: { temperature: 1 } } });
-                assert.deepEqual(await ollama.think(PROMPT, AbortSignal.timeout(5000)), { calls: [{ name: 'say', input: { text: 'hi' } }], usage: { input: 4500, cached: 3500, output: 20 } });
+                assert.deepEqual(await ollama.think(PROMPT, AbortSignal.timeout(5000)), { text: '', calls: [{ name: 'say', input: { text: 'hi' } }], usage: { input: 4500, cached: 3500, output: 20 } });
                 const [{ url, body }] = received;
                 assert.equal(url, '/api/chat');
                 const { think, options, tools } = JSON.parse(body);

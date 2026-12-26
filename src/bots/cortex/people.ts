@@ -69,7 +69,9 @@ const COMMON = new Set(
     [
         'the just some where follow not ask lost one big full free hot red long air fire left tiny major random yes you',
         'lord sir king aunt uncle mrs ghost star jug pizza bank run trade selling buying anyone help nice cool',
-        'afk brb lol pker addy mith scim edge fally draynor varrock lumby'
+        'afk brb lol pker addy mith scim edge fally draynor varrock lumby',
+        // from names that are a sentence, like "Out of arrow" and "Got lobs"
+        'ate need nap out oops wrong too bring got more gone back hold broke still who dont forgot sry look wildy str hill max tank lazy sleepy happy quiet almost half took'
     ].flatMap(words => words.split(' '))
 );
 

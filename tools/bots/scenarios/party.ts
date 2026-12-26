@@ -682,7 +682,7 @@ const scenarios: Scenario[] = [
         name: 'party: gets a shield out of the bank to hunt dragons',
         run: async lab => {
             respond(lab, [
-                [/already did something/, () => [say('k just gettin my shield')]],
+                [/You know that now|did not work/, () => [say('k just gettin my shield')]],
                 [/hunt blue dragons/, () => [call('team_up', { player: HUMAN, plan: 'hunt blue dragons' })]]
             ]);
             const human = await spawnHuman(lab, { at: [3185, 3436] });
@@ -712,7 +712,7 @@ const scenarios: Scenario[] = [
         name: 'party: gets its shield first when it leads the way, and leaves the bow at home',
         run: async lab => {
             respond(lab, [
-                [/already did something/, () => [say('k just gettin my shield')]],
+                [/You know that now|did not work/, () => [say('k just gettin my shield')]],
                 [/lead the way/, () => [call('team_up', { player: HUMAN, plan: 'hunt blue dragons', leader: 'you' })]]
             ]);
             const human = await spawnHuman(lab, { at: [3205, 3428] });
@@ -804,7 +804,7 @@ const scenarios: Scenario[] = [
         name: 'party: says so when dragons are too much for it',
         run: async lab => {
             respond(lab, [
-                [/already did something/, () => [say('no shield m8, il watch')]],
+                [/You know that now|did not work/, () => [say('no shield m8, il watch')]],
                 [/hunt dragons/, () => [call('team_up', { player: HUMAN, plan: 'hunt dragons' })]]
             ]);
             const human = await spawnHuman(lab, { at: [3222, 3218] });
@@ -1055,7 +1055,7 @@ const scenarios: Scenario[] = [
             bot.memory.meet(HUMAN);
             haul.add(objId('rune_med_helm'), 1, ['grandpa_axe']);
             const due = haul.dueTo('grandpa_axe');
-            const situation = describeSituation(bot, `${HUMAN} says: share plz`, { about: HUMAN });
+            const situation = describeSituation(bot, { about: HUMAN });
             assert(situation.includes('A part of the share of Grandpa Axe that you can give now is 300 coins') && /After that you still owe them about [\d.]+k.*rune med helm can not be divided/.test(situation), situation);
 
             // a good price for something else has nothing to do with it

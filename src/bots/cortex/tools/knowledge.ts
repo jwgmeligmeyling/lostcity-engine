@@ -151,9 +151,8 @@ function aboutSpell(bot: Bot, { name, level, runes }: NonNullable<ReturnType<typ
 
 const lookUp: Tool = {
     name: 'look_up',
-    description:
-        'Recall the facts about one item, monster, place, skill or spell: what it costs, where to buy it, where it is and how far, what levels it takes, what you can do at your level. Use it before you answer a question that you are not sure about, instead of making something up.',
-    parameters: parameters({ subject: text('One thing, for example "rune scimitar", "hill giants", "Draynor" or "smithing".') }, 'subject'),
+    description: 'Recall the facts about an item, monster, place or skill (price, where, level) before you answer a question about it.',
+    parameters: parameters({ subject: text('For example "rune scimitar" or "hill giants".') }, 'subject'),
     run(bot, input) {
         const subject = input.text('subject');
         if (!subject) {

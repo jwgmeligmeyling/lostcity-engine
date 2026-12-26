@@ -177,6 +177,11 @@ export default class Party implements Faculty {
         return this.leader !== null && this.errand === null;
     }
 
+    /** Whether others go wherever we go. */
+    get isLeading(): boolean {
+        return this.leader === null && this.members.size > 0;
+    }
+
     /** Whether this is the one we go along with. */
     isLeader(player: Player): boolean {
         return this.leader === player.username;
@@ -296,7 +301,7 @@ export default class Party implements Faculty {
         this.bot.cortex.journal.add(text);
         this.bot.trace('party', text);
         if (urgency > 0 && this.humanAround) {
-            this.bot.cortex.ponder(`${text[0].toUpperCase()}${text.slice(1)}. Say something about it if that is what you would do.`, urgency);
+            this.bot.cortex.ponder(`${text[0].toUpperCase()}${text.slice(1)}.`, urgency);
         }
     }
 

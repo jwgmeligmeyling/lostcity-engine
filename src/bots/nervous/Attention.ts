@@ -93,7 +93,7 @@ export default class Attention {
             case 'chat': {
                 const { from, text, distance } = stimulus;
                 // also when it turns out to be for somebody else, or we would think that the next line is for us
-                if (cortex.isTalkingWith(from) || cortex.isForMe(from, text)) {
+                if (cortex.isTalkingWith(from) || cortex.concernsMe(from, text)) {
                     return 1;
                 }
                 return party.isMember(from) ? 0.95 : memory.isFriend(from.displayName) ? 0.6 : 0.35 * (1 - distance / 20);

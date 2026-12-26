@@ -73,7 +73,7 @@ export const stallsAt = (place: string): number => [...stalls].filter(stall => s
 export function handlesRequest(bot: Bot, from: string, canThink: boolean): boolean {
     const visitor = stallOf(bot)?.visit?.who.player;
     const host = [...stalls].find(stall => stall.visit?.who === bot)?.owner.player;
-    return [visitor, host].some(player => player?.displayName === from || player?.username === from) || answerRequest(bot, from, canThink);
+    return [visitor, host].some(player => player?.displayName === from || player?.username === from) || answerRequest(bot, from, canThink, stallOf(bot) !== null);
 }
 
 // ---- prices
