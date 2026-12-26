@@ -57,8 +57,10 @@ interface Reason {
 }
 
 interface Overheard {
-    from: Player;
-    text: string;
+    readonly from: Player;
+    readonly text: string;
+    /** Whether we responded to it, which is the beginning of a conversation. */
+    isTaken: boolean;
 }
 
 /** What we were thinking about when we came up with something to say. */
@@ -67,8 +69,8 @@ export interface Topic {
     readonly name: string;
     /** Tick at which we started. What they said after that is still waiting for an answer. */
     readonly at: number;
-    /** See {@link Reason.overheard}. When we respond to that, it is the beginning of a conversation. */
-    overheard: Overheard | null;
+    /** See {@link Reason.overheard}. */
+    readonly overheard: Overheard | null;
 }
 
 /** Whether there is only room for one of these: everything makes way for people, but not one of them for another. */
@@ -157,6 +159,11 @@ export default class Cortex implements Faculty {
         return World.bots?.tank ?? null;
     }
 
+    /** Whether we can think about something. In a world without humans nobody would ever know what came of it. */
+    get canThink(): boolean {
+        return (this.tank?.isAvailable ?? false) && anyHumanOnline();
+    }
+
     /** Whether we are still making up our mind about what to do next. */
     get isWondering(): boolean {
         return this.wondering;
@@ -165,6 +172,11 @@ export default class Cortex implements Faculty {
     /** Whether somebody is waiting for what comes out of our current thought. */
     get isExpected(): boolean {
         return this.last?.answer === 'expected';
+    }
+
+    /** Whether we thought about it over and over, and somebody is still waiting. Anything is better than silence then. */
+    get isInsisting(): boolean {
+        return this.isExpected && this.last!.step > 1;
     }
 
     /** Who our current thought is about, if anybody. */
@@ -187,11 +199,21 @@ export default class Cortex implements Faculty {
             return false;
         }
         const talk = this.conversations.get(from.username);
-        if (bot.party.isMember(from) || (talk && isGoingOn(talk)) || from.target === bot.player) {
+        if (bot.party.isMember(from) || this.isTalkingWith(from) || from.target === bot.player) {
             return true;
+        }
+        if (talk?.hasTurned && World.currentTick - talk.at < SILENCE) {
+            // they may be calling out to somebody at a distance
+            return false;
         }
         // nobody else around to talk to
         return bot.eyes.distanceTo(from) <= 5 && !bot.eyes.players().some(other => other !== from && Math.max(Math.abs(other.x - from.x), Math.abs(other.z - from.z)) <= 7);
+    }
+
+    /** Whether we are in the middle of a conversation with somebody. */
+    isTalkingWith({ username }: Player): boolean {
+        const talk = this.conversations.get(username);
+        return talk !== undefined && isGoingOn(talk);
     }
 
     /** Whether somebody talked to us in the last couple of minutes, wherever they are. */
@@ -207,7 +229,8 @@ export default class Cortex implements Faculty {
      * never have to make way for each other: everybody who asks something gets their turn.
      */
     ponder(text: string, urgency: number, { delay = 0, ...details }: Partial<Omit<Reason, 'text' | 'urgency' | 'from' | 'expires'>> & { delay?: number } = {}): void {
-        if (!this.tank?.isAvailable) {
+        // looking back on a conversation is for the next time that we meet, so they do not have to be here for that
+        if (details.only ? !this.tank?.isAvailable : !this.canThink) {
             return;
         }
         const now = World.currentTick;
@@ -230,7 +253,7 @@ export default class Cortex implements Faculty {
     /** Wants to know what to do next. See {@link isWondering}. */
     wonder(): void {
         // without anybody to see it, the bot does what it feels like most of the time
-        if (!this.tank?.isAvailable || !(this.hasAudience || (this.bot.chance(this.tank.pressure < 0.5 ? 0.5 : 0.1) && anyHumanOnline()))) {
+        if (!this.tank || !this.canThink || !(this.hasAudience || this.bot.chance(this.tank.pressure < 0.5 ? 0.5 : 0.1))) {
             return;
         }
         this.wondering = true;
@@ -248,7 +271,7 @@ export default class Cortex implements Faculty {
                 const username = toSafeName(stimulus.from);
                 const now = World.currentTick;
                 const before = this.whispers.get(username);
-                const lines = before && now - before.at < SILENCE ? before.lines + 1 : 1;
+                const lines = before && now - before.at < (human ? SILENCE : TURN) ? before.lines + 1 : 1;
                 journal.add(`${stimulus.from} whispers to you: ${stimulus.text}`);
                 this.whispers.set(username, { at: now, lines });
                 // two bots could go on forever, and nobody would even notice
@@ -260,7 +283,7 @@ export default class Cortex implements Faculty {
             }
             case 'request':
                 journal.add(stimulus.what === 'trade' ? `${stimulus.from} wants to trade with you` : `${stimulus.from} challenges you to a duel`);
-                if ((stimulus.what === 'trade' ? handlesRequest : answerChallenge)(bot, stimulus.from, this.tank?.isAvailable ?? false)) {
+                if ((stimulus.what === 'trade' ? handlesRequest : answerChallenge)(bot, stimulus.from, this.canThink)) {
                     break;
                 }
                 this.ponder(`${stimulus.from} is waiting for an answer to the ${stimulus.what} request.`, this.isHumanName(stimulus.from) ? Urgency.HUMAN : Urgency.BANTER, { delay: 1, answer: 'expected', about: stimulus.from });
@@ -360,7 +383,7 @@ export default class Cortex implements Faculty {
             this.ponder(`${from.displayName} says to nobody in particular: "${text}". Respond only if you feel like it.`, human ? Urgency.OVERHEARD : Urgency.BANTER, {
                 delay: 2,
                 about: from.displayName,
-                overheard: { from, text }
+                overheard: { from, text, isTaken: false }
             });
         }
         if (floor.size > 200) {
@@ -373,11 +396,13 @@ export default class Cortex implements Faculty {
     }
 
     /** We are having a conversation with somebody. Returns how many lines they said so far. */
-    private engage(from: Player): number {
+    private engage(from: Player, heardAt: number = World.currentTick): number {
         const now = World.currentTick;
+        const human = isHuman(from);
         const talk = this.conversations.get(from.username);
-        const lines = talk && now - talk.at < SILENCE ? talk.lines + 1 : 1;
-        this.conversations.set(from.username, { name: from.displayName, at: now, heardAt: now, lines, human: isHuman(from), isWaiting: true, hasTurned: false });
+        // with a slow model two bots need minutes for every line, and that does not make it another conversation
+        const lines = talk && now - talk.at < (human ? SILENCE : TURN) ? talk.lines + 1 : 1;
+        this.conversations.set(from.username, { name: from.displayName, at: now, heardAt, lines, human, isWaiting: true, hasTurned: false });
         return lines;
     }
 
@@ -587,7 +612,7 @@ export default class Cortex implements Faculty {
         }
         this.wondering = false;
         if (more && step < 2 && !only) {
-            this.ponder(text, Urgency.HUMAN - 1, { answer: last.answer, step: step + 1, about, overheard: topic?.overheard ?? null, since: last.since });
+            this.ponder(text, Math.min(last.urgency, Urgency.HUMAN - 1), { answer: last.answer, step: step + 1, about, overheard: topic?.overheard ?? null, since: last.since });
         } else if (topic && !bot.mouth.isBusy) {
             // we let it pass
             this.settle(topic);
@@ -612,31 +637,26 @@ export default class Cortex implements Faculty {
     spoke(text: string, { to, about, isAdvert }: { to: string | null; about: Topic | null; isAdvert: boolean }): void {
         const receiver = to && toDisplayName(to);
         const line = receiver ? `you whispered to ${receiver}: ${text}` : `you said: ${text}`;
-        const isNew = !this.journal.recalls(line);
-        if (isNew) {
-            this.journal.add(line);
-        }
         if (isAdvert) {
+            // the same line all day long
+            if (!this.journal.recalls(line)) {
+                this.journal.add(line);
+            }
             return;
         }
+        this.journal.add(line);
         if (receiver) {
-            if (isNew) {
-                this.keepWord(receiver, text, { human: this.isHumanName(receiver), whispered: true });
-            }
+            this.keepWord(receiver, text, { human: this.isHumanName(receiver), whispered: true });
             return;
         }
-        if (about?.overheard) {
+        if (about?.overheard && !about.overheard.isTaken && about.overheard.from.slot !== -1) {
             const { from, text } = about.overheard;
-            about.overheard = null;
-            if (from.slot !== -1) {
-                this.engage(from);
-                this.takeIn(about.name, text, { human: isHuman(from) });
-            }
+            about.overheard.isTaken = true;
+            this.engage(from, about.at);
+            this.takeIn(about.name, text, { human: isHuman(from) });
         }
-        if (isNew) {
-            for (const [name, human] of this.listeners(about)) {
-                this.keepWord(name, text, { human });
-            }
+        for (const [name, human] of this.listeners(about)) {
+            this.keepWord(name, text, { human });
         }
         // an answer to somebody does not keep the conversation with somebody else going
         const talk = about && this.settle(about);
@@ -657,12 +677,15 @@ export default class Cortex implements Faculty {
         if (!about) {
             return listeners;
         }
-        const { name } = about;
-        if (!listeners.has(name) && World.currentTick - (this.whispers.get(toSafeName(name))?.at ?? -1000) < TURN) {
-            // they whispered and we answer out loud
-            listeners.set(name, this.isHumanName(name));
-        }
-        return new Map([...listeners].filter(([listener]) => listener === name));
+        return new Map([...listeners].filter(([listener]) => listener === about.name));
+    }
+
+    /** Name of the player who whispered what we are thinking about, if that is what happened. What is said in private is answered in private. */
+    get whisperer(): string | null {
+        const username = this.topic && toSafeName(this.topic.name);
+        const whisper = username ? this.whispers.get(username) : undefined;
+        const isLast = whisper && World.currentTick - whisper.at < TURN && whisper.at > (this.conversations.get(username!)?.heardAt ?? -1000);
+        return isLast ? this.topic!.name : null;
     }
 
     /** Remembers what we said to somebody. */

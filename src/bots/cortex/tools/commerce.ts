@@ -14,6 +14,7 @@ import { wear } from '#/bots/skills/gear.js';
 import { stallOf } from '#/bots/skills/market.js';
 import { nearestBank } from '#/bots/skills/bank.js';
 import { noteOf, plainOf } from '#/bots/skills/trade.js';
+import { markPresent } from '#/bots/social/piles.js';
 import ObjType from '#/cache/config/ObjType.js';
 import WordEnc from '#/cache/wordenc/WordEnc.js';
 import type Player from '#/engine/entity/Player.js';
@@ -98,7 +99,8 @@ const trade: Tool = {
         }
 
         propose(bot, partner, { give, want });
-        const deal = give.length === 0 && want.length === 0 ? 'to see what they put up' : `you give ${Lexicon.writeGoods(give)} and want ${want.length > 0 ? Lexicon.writeGoods(want) : 'nothing for it'}`;
+        const debt = want.length === 0 && describeDebt(bot, partner.username, give);
+        const deal = give.length === 0 && want.length === 0 ? 'to see what they put up' : `you give ${Lexicon.writeGoods(give)} and want ${want.length > 0 ? Lexicon.writeGoods(want) : 'nothing for it'}${debt ? `. After that ${debt}` : ''}`;
         if (current) {
             return did(`you changed the deal with ${name}: ${deal}`);
         }
@@ -158,6 +160,7 @@ const drop: Tool = {
                         break;
                     }
                     const before = carriedOf(bot, id);
+                    markPresent(bot.player, bot.pack.at(slot)!.id);
                     bot.hands.useItem(slot, 'drop');
                     yield* until(() => carriedOf(bot, id) < before, 3);
                     dropped += before - carriedOf(bot, id);

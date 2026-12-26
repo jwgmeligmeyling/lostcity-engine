@@ -88,9 +88,16 @@ export default class Attention {
 
     /** How much something concerns us, from 0 (background noise) to 1 (impossible to miss). */
     private relevance(stimulus: Stimulus): number {
+        const { cortex, party, memory } = this.bot;
         switch (stimulus.kind) {
-            case 'chat':
-                return this.bot.cortex.isForMe(stimulus.from, stimulus.text) ? 1 : this.bot.party.isMember(stimulus.from) ? 0.95 : this.bot.memory.isFriend(stimulus.from.displayName) ? 0.6 : 0.35 * (1 - stimulus.distance / 20);
+            case 'chat': {
+                const { from, text, distance } = stimulus;
+                // also when it turns out to be for somebody else, or we would think that the next line is for us
+                if (cortex.isTalkingWith(from) || cortex.isForMe(from, text)) {
+                    return 1;
+                }
+                return party.isMember(from) ? 0.95 : memory.isFriend(from.displayName) ? 0.6 : 0.35 * (1 - distance / 20);
+            }
             case 'whisper':
             case 'request':
             case 'hurt':

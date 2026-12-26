@@ -276,7 +276,8 @@ const scenarios: Scenario[] = [
             bot.cortex.journal.clear();
             await lab.run(120);
             human.mouth.whisper('whisper_wes', 'what did u say about it');
-            await lab.expect('an answer', () => bot.mouth.recent.includes('ask me later'), 100);
+            await lab.expect('an answer', () => bot.memory.conversation(HUMAN, 9).at(-1)?.text === 'ask me later', 100);
+            assert(!bot.mouth.recent.includes('ask me later'), 'said it out loud');
             const known = bond(read, 'hat did u say about it');
             assert(known.includes(`${HUMAN}, in private: Wanna do dragons tomorrow`) && known.includes('you, in private: sure m8 tomorrow it is'), known);
         }
@@ -601,6 +602,29 @@ const scenarios: Scenario[] = [
                 names.slice(-2).every(name => stay().includes(name)),
                 `${stay().join()} are left`
             );
+        }
+    },
+    {
+        name: 'memory: whoever was here before a restart goes before a friend who had left',
+        run: async lab => {
+            const human = await spawnHuman(lab);
+            const companion = await spawnFriend(lab, 'Early Earl');
+            lab.manager.treasure(companion, human.player.username);
+            const others = ['Late Lara', 'Later Lars', 'Last Liam'];
+            for (const name of others) {
+                lab.manager.treasure(await spawnFriend(lab, name), human.player.username);
+                await lab.run(2);
+            }
+            // that is written down in a moment
+            await lab.run(30);
+            await lab.clear();
+            const accounts = lab.manager['accounts'];
+            for (const [username, account] of accounts) {
+                account.awayUntil = username === 'early_earl' ? 0 : Date.now();
+            }
+            lab.manager['saveRoster']();
+            await lab.restart(1, 2);
+            assert.deepEqual([...lab.manager['expected'], ...lab.manager.bots.map(({ player }) => player.username)].sort(), ['early_earl', 'last_liam']);
         }
     },
     {

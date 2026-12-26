@@ -112,18 +112,11 @@ export default class BotManager {
         Shops.init();
         void this.connect();
         World.bots = this;
-        for (const human of this.circle.recent(BotManager.FRIENDS)) {
-            if (this.target < 0 || this.expected.size < this.target) {
-                this.expect(human);
-            }
-        }
+        const friends = this.circle.recent(BotManager.FRIENDS).flatMap(human => this.friendsOf(human));
         if (this.target > 0) {
-            // then everybody else who was here when the world stopped, however that came about
-            for (const [username, { awayUntil }] of this.accounts) {
-                if (awayUntil === 0 && this.expected.size < this.target) {
-                    this.expected.add(username);
-                }
-            }
+            // everybody who was here when the world stopped, however that came about, and those who know a human first of all
+            const wereHere = [...friends, ...this.accounts.keys()].filter(username => this.accounts.get(username)!.awayUntil === 0);
+            [...new Set([...wereHere, ...friends])].slice(0, this.target).forEach(username => this.expected.add(username));
             // there is no place for the others anymore, so they left
             for (const [username, account] of this.accounts) {
                 if (account.awayUntil === 0 && !this.expected.has(username)) {
@@ -133,6 +126,8 @@ export default class BotManager {
             }
             scoutAhead();
             printInfo(`[Bots] ${this.target} players are on their way`);
+        } else if (this.target < 0) {
+            friends.forEach(username => this.expected.add(username));
         }
     }
 
@@ -289,13 +284,18 @@ export default class BotManager {
 
     /** Those who know a human make sure that they are around. */
     private expect(human: string): void {
-        // where there is only room for a few, the ones they met last are enough
-        const places = this.target > 0 ? Math.min(BotManager.FRIENDS, this.target) : BotManager.FRIENDS;
-        for (const username of this.circle.of(human, places)) {
-            if (this.accounts.has(username) && !this.online.has(username)) {
+        for (const username of this.friendsOf(human)) {
+            if (!this.online.has(username)) {
                 this.expected.add(username);
             }
         }
+    }
+
+    /** Usernames of those a human met last. */
+    private friendsOf(human: string): string[] {
+        // where there is only room for a few, the last ones are enough
+        const places = this.target > 0 ? Math.min(BotManager.FRIENDS, this.target) : BotManager.FRIENDS;
+        return this.circle.of(human, places).filter(username => this.accounts.has(username));
     }
 
     /** Usernames of those that somebody who is online now, or will be any minute, would look for. Whom they met last comes first. */

@@ -541,9 +541,27 @@ class World {
             // TODO inform Friends server that the world has gone offline
 
             printError('All players removed.');
+            this.abandon();
+        }
+    }
+
+    /** Closes the server after a crash, once the login server has saved everybody. */
+    private abandon(): void {
+        for (const [username, { save }] of this.logoutRequests) {
+            this.loginThread.postMessage({ type: 'player_logout', username, save });
+        }
+
+        const deadline = Date.now() + 10000;
+        const close = () => {
+            if (this.logoutRequests.size > 0 && Date.now() < deadline) {
+                setTimeout(close, 50);
+                return;
+            }
+
             printError('Closing the server.');
             process.exit(1);
-        }
+        };
+        close();
     }
 
     // - world queue

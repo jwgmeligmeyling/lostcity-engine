@@ -417,6 +417,140 @@ const scenarios: Scenario[] = [
             human.mouth.say('mithblade u there?');
             await lab.expect('an answer', () => bot.mouth.recent.includes('sry was busy'), 2000);
         }
+    },
+    {
+        name: 'cortex: a short answer can be the right one twice',
+        run: async lab => {
+            const answers: [RegExp, string][] = [
+                [/mithblade hi/i, 'hey'],
+                [/like it here|and lumby/i, 'yea']
+            ];
+            lab.tune(({ situation }) => {
+                const now = situation.slice(situation.lastIndexOf('# Now'));
+                const answer = answers.find(([question]) => question.test(now))?.[1];
+                return answer ? [{ name: 'say', input: { text: answer } }] : [];
+            });
+            const bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, script: () => rest(1) });
+            const axe = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            const bob = await lab.spawn({ name: 'Uncle Bob', at: [3221, 3219], puppet: true });
+            for (const [human, line] of [
+                [axe, 'mithblade hi'],
+                [bob, 'mithblade hi'],
+                [axe, 'mithblade u like it here?'],
+                [axe, 'mithblade and lumby castle?']
+            ] as const) {
+                human.mouth.say(line);
+                await lab.run(25);
+            }
+            assert.deepEqual(bot.mouth.recent, ['hey', 'hey', 'yea', 'yea']);
+        }
+    },
+    {
+        name: 'cortex: what is asked in private is answered in private, and remembered',
+        run: async lab => {
+            // small models forget to say who it is for
+            lab.tune(({ situation }) => (situation.includes('whispered to you') ? [{ name: 'say', input: { text: 'yea' } }] : []));
+            const bot = await lab.spawn({ name: 'Quiet Quinn', at: LUMBRIDGE, script: () => rest(1) });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3094, 3244], puppet: true });
+            human.mouth.whisper('quiet quinn', 'u there?');
+            await lab.expect('an answer', () => bot.memory.conversation('Grandpa Axe', 9).length === 2, 60);
+            human.mouth.whisper('quiet quinn', 'wana hunt dragons tmr?');
+            await lab.expect('another answer', () => bot.memory.conversation('Grandpa Axe', 9).length === 4, 60);
+            assert.deepEqual(
+                bot.memory.conversation('Grandpa Axe', 9).map(({ mine, text, whispered }) => [mine, text, whispered]),
+                [
+                    [false, 'U there?', true],
+                    [true, 'yea', true],
+                    [false, 'Wana hunt dragons tmr?', true],
+                    [true, 'yea', true]
+                ]
+            );
+            assert.deepEqual(bot.mouth.recent, [], 'said it out loud');
+        }
+    },
+    {
+        name: 'cortex: a remark that was not for anybody is one line, and answered once it is answered',
+        run: async lab => {
+            lab.tune(({ situation }) => {
+                const now = situation.slice(situation.lastIndexOf('# Now'));
+                if (now.includes('carry on from there')) {
+                    return [{ name: 'say', input: { text: 'about 200 each' } }];
+                }
+                const [say, lookUp]: ToolCall[] = [
+                    { name: 'say', input: { text: 'me m8' } },
+                    { name: 'look_up', input: { subject: 'lobster' } }
+                ];
+                return now.includes('Anyone selling') ? [say, lookUp] : [];
+            });
+            const bot = await lab.spawn({ name: 'Lobby Rob', at: LUMBRIDGE, script: () => rest(1), persona: { chatty: 1 } });
+            // in the mood to answer
+            bot.random = () => 0;
+            await lab.spawn({ name: 'Silent Sid', at: [3221, 3220], script: () => rest(1), persona: { chatty: 0 } });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3221], puppet: true });
+            human.mouth.say('anyone selling lobs');
+            await lab.expect('an answer', () => bot.mouth.recent.includes('about 200 each'), 60);
+            await lab.run(2);
+            assert.deepEqual(
+                bot.memory.conversation('Grandpa Axe', 9).map(({ text }) => text),
+                ['Anyone selling lobs', 'me m8', 'about 200 each']
+            );
+            await lab.run(70);
+            assert(!bot.cortex.isForMe(human.player, 'what a nice day'), 'still waiting for an answer');
+        }
+    },
+    {
+        name: 'cortex: nobody thinks in a world without humans',
+        run: async lab => {
+            let thoughts = 0;
+            lab.tune(() => {
+                thoughts++;
+                return [];
+            });
+            const bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, script: () => rest(1) });
+            bot.cortex.perceive({ kind: 'death' });
+            bot.cortex.ponder('You got a rune scimitar from a kill.', Urgency.BANTER);
+            await lab.run(30);
+            assert.equal(thoughts, 0);
+            await lab.spawn({ name: 'Grandpa Axe', at: [3094, 3244], puppet: true });
+            bot.cortex.perceive({ kind: 'death' });
+            await lab.expect('a thought', () => thoughts === 1, 30);
+        }
+    },
+    {
+        name: 'cortex: a daydream with an afterthought does not keep a human waiting either',
+        run: async lab => {
+            // one at a time, a hundred ticks each
+            const pending: { at: number; answer: () => void }[] = [];
+            const usage = { input: 0, cached: 0, output: 0 };
+            const seen: string[] = [];
+            lab.manager.tank = new ThinkTank(
+                {
+                    label: 'a slow model',
+                    think: ({ situation }, signal) =>
+                        new Promise((resolve, reject) => {
+                            signal.addEventListener('abort', () => reject(new Error('dropped')));
+                            seen.push(situation.slice(situation.lastIndexOf('# Now')));
+                            const calls: ToolCall[] = situation.includes('says to you') ? [{ name: 'say', input: { text: 'hey' } }] : [{ name: 'look_up', input: { subject: 'lobster' } }];
+                            pending.push({ at: lab.tick + 100, answer: () => resolve({ calls, usage }) });
+                        })
+                },
+                { callsPerMinute: 1e6, concurrency: 1, dailyTokens: 0 }
+            );
+            const wait = async (condition: () => unknown, ticks: number) => {
+                for (let i = 0; i < ticks && !condition(); i++) {
+                    pending.filter(({ at }) => at === lab.tick).forEach(({ answer }) => answer());
+                    await lab.run(1);
+                }
+                assert(condition(), seen.join('\n\n'));
+            };
+            const dreamer = await lab.spawn({ name: 'Bronzelad', at: [3210, 3424], script: () => rest(1) });
+            const bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, script: () => rest(1) });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            dreamer.cortex.ponder('Nothing special is going on.', Urgency.MUSING);
+            await wait(() => seen.some(now => now.includes('carry on from there')), 150);
+            human.mouth.say('mithblade hi');
+            await wait(() => bot.mouth.recent.includes('hey'), 130);
+        }
     }
 ];
 

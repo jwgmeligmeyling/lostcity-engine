@@ -3,6 +3,10 @@ import { findPlayer } from '#/bots/cortex/people.js';
 import { did, didNot, parameters, text, Tool } from '#/bots/cortex/Tool.js';
 import { EMOTES } from '#/bots/Lore.js';
 import WordEnc from '#/cache/wordenc/WordEnc.js';
+import World from '#/engine/World.js';
+
+/** Ticks after which it is fine to say the same thing to somebody again. */
+const MEMORY = 300;
 
 /** What people put in front of a line to make it stand out. */
 export const TEXT_EFFECTS = ['red', 'green', 'cyan', 'purple', 'flash1', 'flash2', 'glow1', 'glow3', 'wave', 'flash1:wave', 'glow1:wave', 'scroll'];
@@ -29,20 +33,24 @@ const say: Tool = {
         if (WordEnc.filter(line).includes('*')) {
             return didNot(`you wanted to say "${line}", but part of that would come out as ****, so say it differently or not at all`);
         }
-        if (bot.mouth.recent.includes(line.toLowerCase()) || bot.mouth.pending.some(pending => pending.toLowerCase() === line.toLowerCase())) {
-            return bot.cortex.isExpected ? didNot(`you already said "${line}", so say something else or leave it at that`) : did();
+        const { cortex, mouth } = bot;
+        const to = input.text('to') || cortex.whisperer;
+        const receiver = to ? findPlayer(bot, to, true) : null;
+        if (to && !receiver) {
+            return didNot(`${to} is not online`);
+        }
+        // "yea" is a fine answer to one question after the other, and for whoever insists on it so is anything else
+        const since = cortex.isInsisting || line.split(' ').length <= 2 ? cortex.headStart : MEMORY;
+        if (mouth.toldAt(line, receiver?.displayName ?? cortex.subject?.name ?? null) >= World.currentTick - since) {
+            return cortex.isExpected ? didNot(`you already said "${line}", so say something else or leave it at that`) : did();
         }
         const [colour, effect] = splitEffect(input.text('effect'));
-        const options = { colour, effect, headStart: bot.cortex.headStart, about: bot.cortex.subject };
-        if (!input.text('to')) {
-            bot.mouth.say(line, options);
+        const options = { colour, effect, headStart: cortex.headStart, about: cortex.subject };
+        if (!receiver) {
+            mouth.say(line, options);
             return did();
         }
-        const receiver = findPlayer(bot, input.text('to'), true);
-        if (!receiver) {
-            return didNot(`${input.text('to')} is not online`);
-        }
-        bot.mouth.whisper(receiver.username, line, options);
+        mouth.whisper(receiver.username, line, options);
         return did();
     }
 };

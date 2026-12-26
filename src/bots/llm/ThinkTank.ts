@@ -30,17 +30,20 @@ interface Running {
  * any of this.
  */
 export default class ThinkTank {
-    /** Milliseconds after which we stop waiting for an answer. */
-    static readonly PATIENCE: number = 90_000;
+    /** Milliseconds after which we stop waiting for an answer, unless the model turns out to need more. */
+    private static readonly PATIENCE: number = 90_000;
+    /** After this nobody remembers what the question was. */
+    private static readonly MAX_PATIENCE: number = 240_000;
     /** How much more urgent something has to be to drop a thought that is under way for it. */
     private static readonly MUCH: number = 40;
-    /** The same for the very first one, for which a model on somebody's own computer has to be loaded and read all the rules. */
+    /** The same as {@link PATIENCE} for the very first one, for which a model on somebody's own computer has to be loaded and read all the rules. */
     private static readonly FIRST_PATIENCE: number = 300_000;
     private static readonly RETRY: number = 30_000;
 
     private readonly queue: Request[] = [];
     private readonly running: Map<string, Running> = new Map();
     private readonly starts: number[] = [];
+    private patience: number = ThinkTank.PATIENCE;
     private pausedUntil: number = 0;
     private failures: number = 0;
     /** Everybody who was refused a thought since the last one that worked. */
@@ -126,7 +129,9 @@ export default class ThinkTank {
             try {
                 this.account(await model.think(prompt, AbortSignal.timeout(ThinkTank.FIRST_PATIENCE)), started);
                 this.asleep = false;
-                printInfo(`[Bots] ${model.label} is awake, the first thought took ${((Date.now() - started) / 1000).toFixed(1)} seconds`);
+                const took = Date.now() - started;
+                this.patience = Math.min(ThinkTank.MAX_PATIENCE, Math.max(ThinkTank.PATIENCE, took * 2));
+                printInfo(`[Bots] ${model.label} is awake, the first thought took ${(took / 1000).toFixed(1)} seconds`);
                 return;
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err);
@@ -213,7 +218,7 @@ export default class ThinkTank {
 
     private async think(model: Model, request: Request, prompt: Prompt): Promise<void> {
         const running: Running = { request, controller: new AbortController() };
-        const signal = AbortSignal.any([running.controller.signal, AbortSignal.timeout(ThinkTank.PATIENCE)]);
+        const signal = AbortSignal.any([running.controller.signal, AbortSignal.timeout(this.patience)]);
         this.running.set(request.who, running);
         const started = Date.now();
         let thought: Thought | null = null;

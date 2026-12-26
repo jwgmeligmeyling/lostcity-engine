@@ -140,11 +140,11 @@ function describeBond(bot: Bot, name: string, before: number): string[] {
         lines.push(`You remember: ${known.notes.join('; ')}.`);
     }
     const share = shareOf(bot, username);
-    const debt = share.length === 0 && describeDebt(bot, username);
+    const debt = describeDebt(bot, username, share);
     if (share.length > 0) {
         const loot = memory.haul.left(id => ownedOf(bot, id));
         lines.push(
-            `${loot.length > 0 ? `Loot that you picked up with others and did not divide yet: ${Lexicon.writeGoods(loot)}` : 'You used or sold the loot that you got together'}. A fair share for ${known.name} is ${Lexicon.writeGoods(share)}: to hand that over, call trade and give "share".`
+            `${loot.length > 0 ? `Loot that you picked up with others and did not divide yet: ${Lexicon.writeGoods(loot)}` : 'You used or sold the loot that you got together'}. ${debt ? `A part of the share of ${known.name} that you can give now` : `A fair share for ${known.name}`} is ${Lexicon.writeGoods(share)}: to hand that over, call trade and give "share".${debt ? ` After that ${debt}.` : ''}`
         );
     } else if (debt) {
         lines.push(`${debt.charAt(0).toUpperCase()}${debt.slice(1)}.`);

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import type BotType from '#/bots/Bot.js';
 import { PlayerOption } from '#/bots/body/Hands.js';
 import { TICK } from '#/bots/clock.js';
-import { locId, npcName, objId, varpId } from '#/bots/ids.js';
+import { describeSituation } from '#/bots/cortex/situation.js';
+import { locId, npcDebugName, npcName, objId, varpId } from '#/bots/ids.js';
 import type { ToolCall } from '#/bots/llm/Model.js';
 import { Priority } from '#/bots/nervous/Mind.js';
 import { Flow, rest, until } from '#/bots/nervous/Flow.js';
@@ -13,10 +14,12 @@ import Team from '#/bots/party/Team.js';
 import { nearestBank } from '#/bots/skills/bank.js';
 import { fight, findPrey } from '#/bots/skills/fight.js';
 import { trade, tradeRequests } from '#/bots/skills/trade.js';
+import { EntityLifeCycle } from '#/engine/entity/EntityLifeCycle.js';
 import { Interaction } from '#/engine/entity/Interaction.js';
 import Npc from '#/engine/entity/Npc.js';
 import { NpcMode } from '#/engine/entity/NpcMode.js';
 import { NpcStat } from '#/engine/entity/NpcStat.js';
+import Obj from '#/engine/entity/Obj.js';
 import type Player from '#/engine/entity/Player.js';
 import { PlayerQueueType } from '#/engine/entity/PlayerQueueRequest.js';
 import { PlayerStat } from '#/engine/entity/PlayerStat.js';
@@ -26,7 +29,8 @@ import type { Lab, Scenario, Setup } from '#tools/bots/harness.js';
 import { without } from '#tools/bots/harness.js';
 
 const HUMAN = 'Grandpa Axe';
-const FIGHTER = { attack: 40, strength: 40, defence: 40, hitpoints: 40, woodcutting: 1 };
+/** Everything that counts for the combat level, because that decides who can fight whom in the wilderness. */
+const FIGHTER = { attack: 40, strength: 40, defence: 40, hitpoints: 40, ranged: 1, prayer: 1, magic: 1, woodcutting: 1 };
 const KNIGHT = { attack: 75, strength: 75, defence: 75, hitpoints: 75, prayer: 45 };
 const RUNE = ['rune_scimitar', 'rune_chainbody', 'rune_platelegs', 'rune_full_helm', 'rune_kiteshield'];
 const IRON = ['iron_scimitar', 'iron_platebody', 'iron_platelegs', 'iron_full_helm', 'iron_kiteshield'];
@@ -952,6 +956,119 @@ const scenarios: Scenario[] = [
             await lab.expect('the share to change hands', () => outcome.result === 'done', 300);
             assert(human.pack.count(objId('coins')) >= 2400, `got ${human.pack.count(objId('coins'))} coins`);
         })
+    },
+    {
+        name: 'party: a trade can wait when something is after the other one',
+        run: amongMonsters(async lab => {
+            respond(lab, [
+                [/share of the loot|answer to the trade request/, () => [call('trade', { player: HUMAN, give: 'share' })]],
+                [/come with me/, teamUp]
+            ]);
+            const human = await spawnHuman(lab, { at: [3293, 3173], worn: IRON });
+            pacify(human);
+            const bot = await spawnFriend(lab, { name: 'Loyal Lou', at: [3292, 3171], stats: KNIGHT, worn: RUNE, inv: ['coins:5000'] });
+            await gather(lab, human, bot);
+            bot.party.gained(objId('coins'), 5000);
+            human.mouth.say('please trade me for my share of the loot');
+            await lab.expect('a trade request', () => tradeRequests(human).includes(bot.player), 100);
+            let isOver = false;
+            const outcome: { result?: string } = {};
+            order(human, 'trading', function* () {
+                while (outcome.result !== 'done') {
+                    outcome.result = yield* trade(human, bot.player, { give: [], fair: theirs => isOver && theirs.length > 0, patience: 60 });
+                }
+            });
+            await lab.expect('them to sit down', () => human.hands.isOpen('trademain') && bot.hands.isOpen('trademain'), 40);
+            const warrior = human.eyes.npcs(npc => npcDebugName(npc.type) === 'al_kharid_warrior' && human.eyes.isAlive(npc) && npc.target === null)[0];
+            await lab.expect(
+                'the bot to deal with it',
+                () => {
+                    if (warrior.target === null) {
+                        warrior.setInteraction(Interaction.SCRIPT, human.player, NpcMode.OPPLAYER2);
+                    }
+                    return opponentOf(bot.player) === warrior;
+                },
+                100
+            );
+            await lab.expect('it to be dead', () => !bot.eyes.isAlive(warrior), 100);
+            isOver = true;
+            await lab.expect('the share to change hands', () => outcome.result === 'done', 200);
+        })
+    },
+    {
+        name: 'party: something in between is no reason to leave the loot behind',
+        run: async lab => {
+            respond(lab, [
+                [/come with me/, teamUp],
+                [/drop me a lobster/, () => [call('drop', { item: 'lobster' })]]
+            ]);
+            const human = await spawnHuman(lab, { at: [3222, 3218] });
+            const bot = await spawnFriend(lab, { name: 'Tidy Tim', at: [3223, 3219], inv: ['lobster:3'] });
+            await gather(lab, human, bot);
+            // as if we just killed something together
+            bot.party['lootUntil'] = lab.tick + 100;
+            const { x, z } = bot.player;
+            const hide = new Obj(0, x + 5, z, EntityLifeCycle.DESPAWN, objId('dragonhide_blue'), 1);
+            World.addObj(hide, bot.player.hash64, 200);
+            await lab.expect('the bot to go there', () => bot.party.doing?.includes('picking up') && bot.eyes.distanceTo(hide) < 5, 20);
+            bot.mind.disturb();
+            await lab.expect('the hide to be picked up', () => bot.pack.has('dragonhide_blue'), 20);
+            await lab.run(1);
+            const due = bot.memory.haul.dueTo('grandpa_axe');
+            assert(due > 0, 'does not share it');
+
+            // and what is meant for somebody else stays where it is
+            human.mouth.say('tidy drop me a lobster');
+            await lab.expect('a lobster on the ground', () => bot.pack.count('lobster') === 2, 60);
+            await lab.run(120);
+            assert.equal(bot.pack.count('lobster'), 2, 'took it back');
+            assert.equal(bot.memory.haul.dueTo('grandpa_axe'), due);
+        }
+    },
+    {
+        name: 'party: whoever leads the way goes back for somebody who was away',
+        run: async lab => {
+            let human = await spawnHuman(lab, { at: [3222, 3218] });
+            let bot = await spawnFriend(lab, { name: 'Leading Leo', at: [3223, 3219] });
+            respond(lab, [[/can i come/, () => [call('team_up', { player: HUMAN, leader: 'you' })]]]);
+            human.mouth.say('leading can i come');
+            await lab.expect('a team', () => bot.party.isMember(human.player), 80);
+            await lab.run(5);
+            await lab.restart();
+            bot = await lab.welcomeBack('Leading Leo', { script: () => rest(1) });
+            // it waited for as long as it could
+            await lab.run(320);
+            bot.player.teleJump(3253, 3420, 0);
+            await lab.run(50);
+            human = await lab.welcomeBack(HUMAN, { puppet: true });
+            assert(apart(bot, human) > 100);
+            await lab.expect('the bot to come back', () => apart(bot, human) <= 8, 500);
+            assert(bot.party.isMember(human.player), 'gave up on them');
+        }
+    },
+    {
+        name: 'party: a share that can not be paid in full is only a part of it',
+        run: async lab => {
+            const human = await spawnHuman(lab, { at: [3222, 3218] });
+            const bot = await spawnFriend(lab, { name: 'Broke Bob', at: [3223, 3219], inv: ['rune_med_helm', 'coins:300', 'rune_scimitar'], persona: { friendly: 0.9 } });
+            const { haul } = bot.memory;
+            bot.memory.meet(HUMAN);
+            haul.add(objId('rune_med_helm'), 1, ['grandpa_axe']);
+            const due = haul.dueTo('grandpa_axe');
+            const situation = describeSituation(bot, `${HUMAN} says: share plz`, { about: HUMAN });
+            assert(situation.includes('A part of the share of Grandpa Axe that you can give now is 300 coins') && /After that you still owe them about [\d.]+k.*rune med helm can not be divided/.test(situation), situation);
+
+            // a good price for something else has nothing to do with it
+            respond(lab, [[/buy ur scimmy/, () => [call('trade', { player: HUMAN, give: 'rune scimitar', want: '26k' })]]]);
+            human.pack.inventory.add(objId('coins'), 26000);
+            human.mouth.say('broke can i buy ur scimmy for 26k');
+            const outcome: { result?: string } = {};
+            order(human, 'trading', function* () {
+                outcome.result = yield* trade(human, bot.player, { give: [{ item: 'coins', count: 26000 }], fair: theirs => theirs.length > 0, patience: 200 });
+            });
+            await lab.expect('the trade', () => outcome.result === 'done' && bot.pack.coins === 26300, 300);
+            assert.equal(haul.dueTo('grandpa_axe'), due);
+        }
     },
     {
         name: 'party: loot that was lost in between two deaths is gone for everybody',

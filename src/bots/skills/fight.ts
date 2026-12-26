@@ -6,6 +6,7 @@ import { Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { opponentOf as targetOf } from '#/bots/party/assist.js';
 import { devotion, pray, Prayer, stopPraying } from '#/bots/skills/boosts.js';
 import { canSpecial, isWarCry, pressSpecial } from '#/bots/skills/gear.js';
+import { isPresentOf } from '#/bots/social/piles.js';
 import NpcType from '#/cache/config/NpcType.js';
 import ObjType from '#/cache/config/ObjType.js';
 import { CoordGrid } from '#/engine/CoordGrid.js';
@@ -212,6 +213,9 @@ function* struggle(bot: Bot, npc: Npc, options: FightOptions): Flow<FightResult>
 
 /** Whether something on the ground is worth bending over for. */
 export function wants(bot: Bot, obj: Obj, extra: ReadonlySet<string> = NOTHING): boolean {
+    if (isPresentOf(bot.player, obj)) {
+        return false;
+    }
     const name = objDebugName(obj.type);
     if (extra.has(name)) {
         return true;
@@ -225,21 +229,28 @@ const NOTHING: ReadonlySet<string> = new Set();
 /** Picks up one item from the ground. */
 export function* take(bot: Bot, obj: Obj): Flow<boolean> {
     const { hands, pack } = bot;
-    yield* hands.free();
     const before = pack.count(obj.type);
-    if (!hands.take(obj)) {
-        return false;
+    const hasIt = () => pack.count(obj.type) > before;
+    // a bite to eat on the way there is no reason to leave it
+    for (let attempt = 0; attempt < 5 && obj.isActive; attempt++) {
+        yield* hands.free();
+        if (!hands.take(obj)) {
+            break;
+        }
+        let idle = 0;
+        const wake = yield* until(
+            () => {
+                const { player } = bot;
+                idle = player.target === null && !player.hasWaypoints() && !player.delayed ? idle + 1 : 0;
+                return hasIt() || idle > 1;
+            },
+            bot.eyes.distanceTo(obj) * 2 + 8
+        );
+        if (hasIt() || wake !== 'disturbed') {
+            break;
+        }
     }
-    let idle = 0;
-    yield* until(
-        () => {
-            const { player } = bot;
-            idle = player.target === null && !player.hasWaypoints() && !player.delayed ? idle + 1 : 0;
-            return pack.count(obj.type) > before || idle > 1;
-        },
-        bot.eyes.distanceTo(obj) * 2 + 8
-    );
-    return pack.count(obj.type) > before;
+    return hasIt();
 }
 
 export interface LootOptions {

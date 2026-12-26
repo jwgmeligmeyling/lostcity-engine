@@ -168,6 +168,13 @@ function* carryOut(bot: Bot, arrangement: Duel): Flow<void> {
         memory.note(name, `${result === 'won' ? 'you beat them' : 'they beat you'} in a duel`);
         memory.record(text.replace(/^you /, ''));
     }
+    if (fought && isHuman(opponent) && arrangement.stake + arrangement.prize.length > 0) {
+        // the winner has it when they close the screen that shows it
+        yield* wait(() => !opponent.containsModalInterface() || opponent.slot === -1, 20);
+        // after a power cut, either both of us know about this or nobody does
+        World.savePlayer(bot.player);
+        World.savePlayer(opponent);
+    }
     cortex.ponder(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`, isHuman(opponent) ? Urgency.HUMAN : Urgency.BANTER, { delay: 1, about: opponent.displayName });
 }
 

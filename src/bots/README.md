@@ -32,7 +32,7 @@ Open the setup page (`npm run setup`, or http://localhost:8898/setup while the w
 | `llm.baseUrl` | Address of the service. |
 | `llm.model` | Any model that supports tool calling and can read 8192 tokens at once. Ollama is told to make room for that. In LM Studio, llama.cpp and vLLM the context length is a setting. |
 | `llm.apiKey` | For online services. The environment variable `BOTS_LLM_API_KEY` goes first. The setup page can only test with that one after a restart with the new service. |
-| `llm.extra` | Json that is added to every request, for example `{"reasoning_effort": "low"}`. Ollama has its own: `{"think": false}` or `{"options": {"num_ctx": 16384}}`. |
+| `llm.extra` | Json that is added to every request, for example `{"reasoning_effort": "low"}`. Ollama understands those and its own: `{"think": false}` or `{"options": {"num_ctx": 16384}}`. |
 | `llm.callsPerMinute`, `llm.concurrency` | Limits for all of them together. `concurrency` is how many think at the same time. 0 chooses for you: one at a time for a model on your own computer, four for a service. |
 | `llm.dailyTokens` | They stop thinking when these are used up. 0 is no limit. |
 

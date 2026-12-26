@@ -45,6 +45,11 @@ export default class Haul {
             .sort((a, b) => worth(b.id) - worth(a.id));
     }
 
+    /** Whether something came out of a fight and has not been divided yet. */
+    has(id: number): boolean {
+        return this.goods.has(id);
+    }
+
     /** What somebody has coming, in coins. */
     dueTo(username: string): number {
         const debt = this.owed.get(username);

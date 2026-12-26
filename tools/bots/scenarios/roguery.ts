@@ -410,7 +410,15 @@ const scenarios: Scenario[] = [
                     yield* clickThroughDuel(me, 1000, 'no_food');
                 }
             });
-            await lab.expect('the prize', () => bot.pack.coins === 6000, 1500);
+            const saved: string[] = [];
+            const { savePlayer } = World;
+            World.savePlayer = player => saved.push(player.username);
+            try {
+                await lab.expect('the prize', () => bot.pack.coins === 6000, 1500);
+                await lab.expect('it to be saved for both', () => saved.includes(bot.player.username) && saved.includes(human.player.username), 30);
+            } finally {
+                World.savePlayer = savePlayer;
+            }
             await lab.expect('to remember it', () => remembers(bot, 'you won the duel against Grandpa Axe and got'), 20);
             assert(human.pack.coins === 4000 && bot.pack.count('lobster') === 3, report(bot));
             await lab.expect('to think about it', () => prompts.some(text => /you won the duel against Grandpa Axe/i.test(text)), 20);

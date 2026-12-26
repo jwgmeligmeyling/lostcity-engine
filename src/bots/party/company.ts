@@ -11,7 +11,7 @@ import { closeBank, depositAll, nearestBank, openBank, withdraw } from '#/bots/s
 import { rations } from '#/bots/skills/fight.js';
 import { bestOutfit, dress, styleOf } from '#/bots/skills/gear.js';
 import { trade } from '#/bots/skills/trade.js';
-import { markPile } from '#/bots/social/piles.js';
+import { markPile, markPresent } from '#/bots/social/piles.js';
 import CategoryType from '#/cache/config/CategoryType.js';
 import LocType from '#/cache/config/LocType.js';
 import NpcType from '#/cache/config/NpcType.js';
@@ -324,6 +324,7 @@ export function* handOver(bot: Bot, friend: Player, gift: { item: number; count:
         for (let i = 0; i < count; i++) {
             const slot = pack.slot(item);
             if (slot !== -1) {
+                markPresent(bot.player, item);
                 hands.useItem(slot, 'drop');
                 yield* rest(1);
             }

@@ -6,7 +6,7 @@ import ClientGameProt from '#/network/game/client/ClientGameProt.js';
 import ClientGameProtRepository from '#/network/game/client/ClientGameProtRepository.js';
 import MessagePrivate from '#/network/game/client/model/MessagePrivate.js';
 import MessagePublic from '#/network/game/client/model/MessagePublic.js';
-import { toBase37 } from '#/util/JString.js';
+import { toBase37, toSafeName } from '#/util/JString.js';
 import WordPack from '#/wordenc/WordPack.js';
 
 /** Chat colours and effects as typed in 2005 ("red:wave:selling lobs"). */
@@ -57,8 +57,10 @@ export default class Mouth {
 
     /** Tick at which we last said something out loud. */
     lastSaid: number = -1000;
-    /** The last things we said, most recent last. */
+    /** The last things we said out loud, most recent last. */
     readonly recent: string[] = [];
+    /** The last things we said to anybody, most recent last. */
+    private readonly said: { text: string; to: string | null; at: number }[] = [];
 
     constructor(private readonly bot: Bot) {}
 
@@ -74,6 +76,18 @@ export default class Mouth {
     /** Everything we are about to say. */
     get pending(): string[] {
         return [this.current, ...this.queue].filter(utterance => utterance !== null).map(utterance => utterance.text);
+    }
+
+    /**
+     * Tick at which we last said exactly this to somebody, or are about to. When it is not meant for anybody, everybody
+     * who is around has heard our last couple of lines.
+     */
+    toldAt(text: string, to: string | null): number {
+        const line = text.toLowerCase();
+        if (this.pending.some(pending => pending.toLowerCase() === line) || (to === null && this.recent.includes(line))) {
+            return World.currentTick;
+        }
+        return this.said.findLast(said => said.text === line && to !== null && (said.to === null || toSafeName(said.to) === toSafeName(to)))?.at ?? -Infinity;
     }
 
     say(text: string, options: SpeechOptions = {}): void {
@@ -142,6 +156,7 @@ export default class Mouth {
         if (utterance.to !== null) {
             const sent = ClientGameProtRepository.getHandler(ClientGameProt.MESSAGE_PRIVATE)?.handle(new MessagePrivate(toBase37(utterance.to), input), me) ?? false;
             if (sent) {
+                this.remember(utterance);
                 this.bot.cortex.spoke(utterance.text, utterance);
                 this.bot.trace('whisper', `(to ${utterance.to}) ${utterance.text}`);
             }
@@ -155,10 +170,18 @@ export default class Mouth {
             if (this.recent.length > 8) {
                 this.recent.shift();
             }
+            this.remember(utterance);
             this.bot.cortex.spoke(utterance.text, utterance);
             this.bot.trace('say', utterance.text);
         }
         return said;
+    }
+
+    private remember({ text, to, about }: Utterance): void {
+        this.said.push({ text: text.toLowerCase(), to: to ?? about?.name ?? null, at: World.currentTick });
+        if (this.said.length > 12) {
+            this.said.shift();
+        }
     }
 }
 

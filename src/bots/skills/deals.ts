@@ -3,7 +3,7 @@ import { Urgency } from '#/bots/cortex/Cortex.js';
 import { isHuman } from '#/bots/cortex/people.js';
 import { objId } from '#/bots/ids.js';
 import Lexicon, { Goods } from '#/bots/lore/lexicon.js';
-import { roundPrice, valueOf, writePrice } from '#/bots/lore/prices.js';
+import { roundPrice, valueOf, worth, writePrice } from '#/bots/lore/prices.js';
 import { Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
 import { pursuers } from '#/bots/party/assist.js';
@@ -133,15 +133,16 @@ export function shareOf(bot: Bot, username: string): Goods[] {
     return [...share.slice(0, -1), { ...change, count: bot.pack.count(coins) }].filter(({ count }) => count > 0);
 }
 
-/** Why there is nothing to hand over to somebody who does have something coming, written to the bot. Null when they had everything. */
-export function describeDebt(bot: Bot, username: string): string | null {
+/** What somebody still has coming after we give them something, and why that is not a part of it. Written to the bot. Null when they had about everything. */
+export function describeDebt(bot: Bot, username: string, given: readonly Goods[] = []): string | null {
     const { haul } = bot.memory;
     const due = haul.dueTo(username);
-    if (due < 1) {
+    const rest = due - valueOf(given);
+    if (rest < 1 || (given.length > 0 && rest <= due / 10)) {
         return null;
     }
-    const loot = haul.left(id => ownedOf(bot, id));
-    const debt = `you still owe them about ${writePrice(roundPrice(due))} for what you got together`;
+    const loot = haul.left(id => ownedOf(bot, id)).filter(({ id }) => worth(id) > rest);
+    const debt = `you still owe them about ${writePrice(roundPrice(rest))} for what you got together`;
     return loot.length > 0
         ? `${debt}, but ${Lexicon.writeGoods(loot)} can not be divided and you do not have the coins to make up for it. Sell it first, or give it to them and ask the difference in coins`
         : `${debt}, but you have neither that nor the coins anymore`;
@@ -319,6 +320,8 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
     const name = partner.displayName;
     const giveUp = (why: string) => callOff(bot, partner, why);
     const isDisturbed = () => [bot.player, partner].some(player => pursuers(bot, player).length > 0);
+    // whoever gets hit is out of the window, whether they want to or not
+    const hadToFight = (since: number) => isDisturbed() || Math.max(bot.senses.lastHurt, bot.party.foughtAt) >= since;
 
     let result: TradeResult = 'ignored';
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -335,6 +338,7 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
             yield* rest(1);
         }
         session.theirs = [];
+        const began = World.currentTick;
         result = yield* trade(bot, partner, dealOf(bot, partner, session));
         if (result === 'done') {
             return conclude(bot, partner, session);
@@ -353,8 +357,7 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
                 );
                 yield* closeBank(bot);
             }
-        } else if (result === 'declined' && isDisturbed()) {
-            // whoever gets hit is out of the window, whether they want to or not
+        } else if ((result === 'declined' || result === 'ignored') && hadToFight(began)) {
             yield* until(() => !isDisturbed(), 60);
         } else if (result !== 'short') {
             break;
@@ -373,9 +376,10 @@ function conclude(bot: Bot, partner: Player, session: Session): void {
     const loss = valueOf(give) - valueOf(session.theirs);
     const due = memory.haul.dueTo(partner.username);
     memory.meet(name);
-    // what they had coming is settled first, whatever they gave us of their own accord, and only the rest is a present
+    // what they had coming is settled first, whatever they gave us of their own accord, and only the rest is a present.
+    // A good price for something else has nothing to do with it
     const isPresent = want.length === 0;
-    const settled = Math.min(due, isPresent ? valueOf(give) : Math.max(0, loss));
+    const settled = isPresent || give.some(({ id }) => memory.haul.has(id)) ? Math.min(due, isPresent ? valueOf(give) : Math.max(0, loss)) : 0;
     if (settled > 0) {
         memory.haul.handOver(partner.username, give, settled);
     }
@@ -384,7 +388,7 @@ function conclude(bot: Bot, partner: Player, session: Session): void {
     }
 
     if (session.theirs.length === 0) {
-        memory.note(name, settled >= 1 ? `you gave them ${gave} as their share of what you got together` : `you gave them ${gave}`);
+        memory.note(name, settled >= 1 ? `you gave them ${gave} as ${memory.haul.dueTo(partner.username) >= 1 ? 'a part of ' : ''}their share of what you got together` : `you gave them ${gave}`);
         memory.feel(name, 0.05);
         cortex.journal.add(`you gave ${name} ${gave}`);
     } else if (give.length === 0) {

@@ -131,6 +131,8 @@ export default class Party implements Faculty {
     private duty: Duty | null = null;
     private chore: { chore: Chore; until: number } | null = null;
     private armed: boolean = false;
+    /** The last tick we were in a fight together. */
+    foughtAt: number = -1;
     private needsSupplies: boolean = false;
     /** Until when we stay out of harm's way after a narrow escape. */
     private mendingUntil: number = -1;
@@ -140,8 +142,8 @@ export default class Party implements Faculty {
     /** Drops of what we killed last that we take no matter what they are worth. */
     private treats: ReadonlySet<string> = new Set();
     private lootUntil: number = -1;
-    /** Food we left for somebody, by tile. */
-    private readonly gifts: Set<string> = new Set();
+    /** What we could not get to. */
+    private unreachable: WeakSet<Obj> = new WeakSet();
     /** Somebody who is about to give us something. */
     private giver: { name: string; until: number } | null = null;
     private readonly sharedAt: Map<string, number> = new Map();
@@ -445,7 +447,7 @@ export default class Party implements Faculty {
         this.trails.clear();
         this.shunned.clear();
         this.judged.clear();
-        this.gifts.clear();
+        this.unreachable = new WeakSet();
         this.sharedAt.clear();
     }
 
@@ -598,7 +600,8 @@ export default class Party implements Faculty {
         this.supervise();
         if (this.isFollowing) {
             bot.mind.interrupt({ name: COMPANY, priority: Priority.COMPANY, ttl: 5, flow: () => this.accompany() });
-        } else {
+        }
+        if (!this.isFollowing || this.isTradingInTeam) {
             this.lookAfterOthers();
         }
     }
@@ -629,6 +632,8 @@ export default class Party implements Faculty {
                 trail.patience = PATIENCE.loggedOut;
                 trail.aliveAt = now;
                 trail.seenAt = now;
+                // they may be back at the other side of the world
+                this.wentOff ||= this.leader === null;
                 this.remark(`back ${username}`, `${trail.name} is back in the game${this.plan ? `, and you were going to ${this.plan} together` : ''}`, isHuman(player) ? Urgency.OVERHEARD : Urgency.BANTER);
             }
             if (player.x !== trail.x || player.z !== trail.z || player.level !== trail.level) {
@@ -923,8 +928,9 @@ export default class Party implements Faculty {
             }
         }
         if (this.isTradingInTeam) {
-            // they are waiting for us, so we only finish what is after us
-            return pursuers(bot, bot.player).find(foe => this.canTake(foe)) ?? null;
+            // we do not start anything new, but there is no trading either while something is after one of us
+            const partner = this.find(dealingWith(bot)!);
+            return [...pursuers(bot, bot.player), ...(partner && this.joins ? pursuers(bot, partner) : [])].find(foe => this.canTake(foe)) ?? null;
         }
         if (this.grudge && (!this.isThere(this.grudge) || !this.post || distance(this.grudge, this.post) > 12)) {
             this.grudge = null;
@@ -1075,6 +1081,7 @@ export default class Party implements Faculty {
             }
         } finally {
             this.foe = null;
+            this.foughtAt = World.currentTick;
         }
     }
 
@@ -1198,8 +1205,9 @@ export default class Party implements Faculty {
         if (World.currentTick > this.lootUntil || isDown(player)) {
             return null;
         }
-        const quiver = pack.worn.get(Slot.QUIVER)?.id ?? -1;
-        return eyes.obj(obj => obj.receiver64 === player.hash64 && !this.gifts.has(`${obj.x},${obj.z}`) && (!pack.isFull || pack.count(obj.type) > 1) && (obj.type === quiver || wants(bot, obj, this.treats)), 8);
+        // nobody runs to the feet of a monster for an arrow, that can wait until it is dead
+        const quiver = this.foe === null ? (pack.worn.get(Slot.QUIVER)?.id ?? -1) : -1;
+        return eyes.obj(obj => obj.receiver64 === player.hash64 && !this.unreachable.has(obj) && (!pack.isFull || pack.count(obj.type) > 1) && (obj.type === quiver || wants(bot, obj, this.treats)), 8);
     }
 
     /** The same, as long as nothing more important is going on. The next one to fight can wait, or we would never get to it. */
@@ -1235,7 +1243,7 @@ export default class Party implements Faculty {
         const value = worth(obj.type, count);
         yield* rest(1);
         if (!(yield* take(bot, obj))) {
-            this.gifts.add(`${obj.x},${obj.z}`);
+            this.unreachable.add(obj);
             return;
         }
         this.gained(obj.type, count);
@@ -1283,7 +1291,6 @@ export default class Party implements Faculty {
             bot.memory.feel(friend.displayName, 0.05);
             this.remark(`shared ${friend.username}`, `you gave ${what} to ${friend.displayName}`, 0, 1);
         } else if (outcome === 'dropped') {
-            this.gifts.add(`${bot.player.x},${bot.player.z}`);
             this.remark(`shared ${friend.username}`, `${friend.displayName} did not trade, so you dropped ${what} next to them. They will see it in a minute`, Urgency.OVERHEARD, 1);
         }
     }

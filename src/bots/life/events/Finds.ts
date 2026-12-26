@@ -11,7 +11,7 @@ import { Flow, rest } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
 import { StimulusOf } from '#/bots/nervous/Stimulus.js';
 import { isInCombat, take } from '#/bots/skills/fight.js';
-import { ownersAt } from '#/bots/social/piles.js';
+import { isPresentOf, ownersAt } from '#/bots/social/piles.js';
 import NpcType from '#/cache/config/NpcType.js';
 import ObjType from '#/cache/config/ObjType.js';
 import { EntityLifeCycle } from '#/engine/entity/EntityLifeCycle.js';
@@ -90,7 +90,7 @@ export default class Finds {
 
     private isTempting(obj: Obj): boolean {
         const { player, persona, pack } = this.bot;
-        if (obj.receiver64 !== Obj.NO_RECEIVER || obj.lifecycle !== EntityLifeCycle.DESPAWN || this.refused.has(obj)) {
+        if (obj.receiver64 !== Obj.NO_RECEIVER || obj.lifecycle !== EntityLifeCycle.DESPAWN || this.refused.has(obj) || isPresentOf(player, obj)) {
             return false;
         }
         const value = worth(obj.type, obj.count);
