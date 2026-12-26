@@ -354,6 +354,36 @@ const scenarios: Scenario[] = [
         }
     },
     {
+        name: 'conversation: a slow model asks once what a trade is about',
+        run: async lab => {
+            const waiting: (() => void)[] = [];
+            let thoughts = 0;
+            const usage = { input: 0, cached: 0, output: 0 };
+            lab.manager.tank = new ThinkTank(
+                { label: 'a slow model', think: () => new Promise(resolve => waiting.push(() => resolve({ text: thoughts++ ? 'got any lobs?' : 'wat u need', calls: [], usage }))) },
+                { callsPerMinute: 1e6, concurrency: 1, dailyTokens: 0 }
+            );
+            const human = await spawnNewcomer(lab);
+            const bot = await spawnFighter(lab, { script: stayPut });
+            human.mind.interrupt({
+                name: 'trading',
+                priority: 200,
+                *flow() {
+                    yield* trade(human, bot.player, { give: [], fair: () => false, patience: 200 });
+                }
+            });
+            await lab.expect('a trade window', () => human.hands.isOpen('trademain'), 40);
+            await lab.run(30);
+            waiting.shift()?.();
+            await lab.expect('a question', () => bot.mouth.count === 1, 20);
+            for (let i = 0; i < 20; i++) {
+                waiting.shift()?.();
+                await lab.run(1);
+            }
+            assert.deepEqual(bot.mouth.recent, ['wat u need']);
+        }
+    },
+    {
         name: 'conversation: says hi once to somebody who stops next to them, and knows that afterwards',
         run: async lab => {
             const read: Prompt[] = [];

@@ -240,6 +240,10 @@ export default class Cortex implements Faculty {
         return this.wondering;
     }
 
+    get isThinking(): boolean {
+        return this.thinking !== null;
+    }
+
     /** Whether somebody is waiting for what comes out of our current thought. */
     get isExpected(): boolean {
         return this.last?.answer === 'expected';

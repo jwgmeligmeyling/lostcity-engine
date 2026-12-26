@@ -44,6 +44,8 @@ const sessions: WeakMap<Bot, Session> = new WeakMap();
 const history: WeakMap<Bot, Map<string, number>> = new WeakMap();
 
 const PATIENCE = 100;
+/** Ticks that somebody gets to answer a question before we ask again. */
+const BREATH = 50;
 
 /** The deal we are in the middle of, if any. */
 function sessionOf(bot: Bot): Session | null {
@@ -359,7 +361,10 @@ function consider(bot: Bot, partner: Player, session: Session, theirs: Stack[], 
             );
         }
     } else if (theirs.length === 0 && (want.length > 0 || open)) {
-        if (ticks >= (open && isHuman(partner) ? 12 : 25)) {
+        const { cortex, mouth } = bot;
+        // with a slow model it may take until now before we have asked them what they want
+        const hasAsked = open && (cortex.isThinking || mouth.isBusy || World.currentTick - mouth.lastSaid < BREATH);
+        if (!hasAsked && ticks >= (open && isHuman(partner) ? 12 : 25)) {
             think(
                 `empty${Math.floor(ticks / 50)}`,
                 open
