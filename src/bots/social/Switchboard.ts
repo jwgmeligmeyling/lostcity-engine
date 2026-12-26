@@ -12,7 +12,7 @@ interface Lists {
     ignored: string[];
 }
 
-const ChatMode = { ON: 0, FRIENDS: 1, OFF: 2 } as const;
+export const ChatMode = { ON: 0, FRIENDS: 1, OFF: 2 } as const;
 
 /**
  * Friends lists and private messages between everybody in this world.
@@ -87,6 +87,14 @@ export default class Switchboard {
         viewer.write(new UpdateFriendList(toBase37(name), world));
     }
 
+    /** Lets somebody who has this player on their list know whether they still show up as online, after a change that is about the two of them. */
+    private refresh(player: Player, name: string): void {
+        const other = World.getPlayerByUsername(name);
+        if (other && this.isFriend(name, player.username)) {
+            this.show(other, player.username);
+        }
+    }
+
     /** Lets everybody who is friends with this player know that something about them changed. */
     private announce(player: Player, online: boolean): void {
         for (const other of World.playerLoop.all()) {
@@ -131,10 +139,7 @@ export default class Switchboard {
             this.dirty = true;
         }
         this.show(player, target);
-        const other = World.getPlayerByUsername(target);
-        if (other && player.privateChat === ChatMode.FRIENDS && this.isFriend(target, player.username)) {
-            this.show(other, player.username);
-        }
+        this.refresh(player, target);
         return true;
     }
 
@@ -146,6 +151,7 @@ export default class Switchboard {
         const lists = this.listsOf(player.username);
         lists.friends = lists.friends.filter(name => name !== target);
         this.dirty = true;
+        this.refresh(player, target);
         return true;
     }
 
@@ -159,6 +165,7 @@ export default class Switchboard {
             ignored.push(target);
             this.dirty = true;
         }
+        this.refresh(player, target);
         return true;
     }
 
@@ -176,6 +183,7 @@ export default class Switchboard {
         const lists = this.listsOf(player.username);
         lists.ignored = lists.ignored.filter(name => name !== target);
         this.dirty = true;
+        this.refresh(player, target);
         return true;
     }
 

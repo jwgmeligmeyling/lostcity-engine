@@ -16,11 +16,12 @@ const { varpId } = await import('#/bots/ids.js');
 const { default: WorldNav } = await import('#/bots/nav/WorldNav.js');
 const { isValidLook } = await import('#/bots/persona/wardrobe.js');
 const { scoutAhead } = await import('#/bots/persona/whereabouts.js');
-const { default: Switchboard } = await import('#/bots/social/Switchboard.js');
+const { ChatMode, default: Switchboard } = await import('#/bots/social/Switchboard.js');
 const { default: ObjType } = await import('#/cache/config/ObjType.js');
 const { default: VarPlayerType } = await import('#/cache/config/VarPlayerType.js');
 const { default: Environment } = await import('#/util/Environment.js');
 const { fromBase37, toBase37, toSafeName } = await import('#/util/JString.js');
+const { default: UpdateFriendList } = await import('#/network/game/server/model/UpdateFriendList.js');
 const { default: UpdateIgnoreList } = await import('#/network/game/server/model/UpdateIgnoreList.js');
 const { default: NullClientSocket } = await import('#/server/NullClientSocket.js');
 const { FriendsServerOpcodes } = await import('#/server/friend/FriendServer.js');
@@ -405,6 +406,37 @@ const scenarios: Scenario[] = [
                 Environment.friend.enabled = false;
             }
             check(lists.length === 1 && lists[0].map(fromBase37).sort().join() === 'early_bird,zezima', `the client got ${JSON.stringify(lists.map(names => names.map(fromBase37)))}`);
+        }
+    },
+    {
+        name: 'population: whoever is taken off a list sees that right away',
+        async run(lab) {
+            const { switchboard } = lab.manager;
+            const human = await lab.spawn({ name: 'Grandpa Axe', puppet: true });
+            const { player } = await lab.spawn({ name: 'Early Bird' });
+            const target = human.player.username37;
+            switchboard.introduce(player.username, human.player.username);
+            player.privateChat = ChatMode.FRIENDS;
+
+            let isShown: boolean | null = null;
+            const { write } = human.player;
+            human.player.write = message => {
+                if (message instanceof UpdateFriendList && message.name === player.username37) {
+                    isShown = message.nodeId > 0;
+                }
+                write.call(human.player, message);
+            };
+            const expected: [string, () => unknown, boolean][] = [
+                ['removed', () => switchboard.removeFriend(player, target), false],
+                ['added', () => switchboard.addFriend(player, target), true],
+                ['ignored', () => switchboard.addIgnore(player, target), false],
+                ['forgiven', () => switchboard.removeIgnore(player, target), true]
+            ];
+            for (const [what, change, outcome] of expected) {
+                isShown = null;
+                change();
+                check(isShown === outcome, `${what}, and then the client shows ${isShown}`);
+            }
         }
     },
     {
