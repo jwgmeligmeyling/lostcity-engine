@@ -34,6 +34,8 @@ export interface Interruption {
     flow: () => Flow<unknown>;
     /** Give up when it did not get a turn within this many ticks. */
     ttl?: number;
+    /** Called when that happens. */
+    onExpire?: () => void;
 }
 
 interface Pending extends Interruption {
@@ -158,7 +160,11 @@ export default class Mind {
     private admit(now: number): void {
         const rank = this.threads.reduce((highest, thread) => Math.max(highest, thread.rank), 0);
 
+        const late = this.pending.filter(pending => pending.expires < now);
         this.pending = this.pending.filter(pending => pending.expires >= now);
+        for (const { onExpire } of late) {
+            onExpire?.();
+        }
         const candidate = this.pending.reduce<Pending | null>((best, pending) => (pending.priority > (best?.priority ?? rank) ? pending : best), null);
         if (candidate) {
             this.pending.splice(this.pending.indexOf(candidate), 1);

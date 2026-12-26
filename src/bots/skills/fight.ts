@@ -270,7 +270,9 @@ export function* loot(bot: Bot, options: LootOptions = {}): Flow<number> {
         if (!room(obj)) {
             yield* eatForRoom(bot);
         }
+        const { type, count } = obj;
         if (yield* take(bot, obj)) {
+            bot.party.gained(type, count);
             taken++;
         } else {
             refused.add(obj);

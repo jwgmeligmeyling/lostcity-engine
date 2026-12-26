@@ -1,4 +1,4 @@
-import { findPlayer } from '#/bots/cortex/people.js';
+import { findAcquaintance, findPlayer } from '#/bots/cortex/people.js';
 import { did, didNot, parameters, text, Tool } from '#/bots/cortex/Tool.js';
 import World from '#/engine/World.js';
 import { toBase37 } from '#/util/JString.js';
@@ -22,11 +22,12 @@ const remember: Tool = {
             bot.memory.goal = note;
             return did(`your goal is now: ${note}`);
         }
-        const player = findPlayer(bot, input.text('player'), true);
-        if (!player) {
+        // they may have left already
+        const name = findAcquaintance(bot, input.text('player'));
+        if (!name) {
             return didNot(`you do not know anybody called ${input.text('player')}`);
         }
-        bot.memory.note(player.displayName, note);
+        bot.memory.note(name, note);
         return did();
     }
 };

@@ -6,6 +6,8 @@ import { itemName, placeName, whereabouts } from '#/bots/cortex/situation.js';
 import { npcDebugName } from '#/bots/ids.js';
 import { Activity } from '#/bots/life/Activity.js';
 import { foods } from '#/bots/Lore.js';
+import { Slot } from '#/bots/lore/equipment.js';
+import { QUARRIES, Quarry } from '#/bots/lore/monsters.js';
 import { worth } from '#/bots/lore/prices.js';
 import Faculty from '#/bots/nervous/Faculty.js';
 import { asLongAs, Flow, rest, until } from '#/bots/nervous/Flow.js';
@@ -13,13 +15,16 @@ import { Priority } from '#/bots/nervous/Mind.js';
 import { Stimulus } from '#/bots/nervous/Stimulus.js';
 import { anotherOne, fightPlayer, Foe, isClaimed, healthOf, isDown, isMulti, isOccupied, nameOf, objection, opponentOf, pursuers, threat, wildernessLevel } from '#/bots/party/assist.js';
 import { armUp, baggage, bankAt, bankedRations, Chore, choreOf, follow, goAfter, handOver, isHungry, isUnarmed, linger, portion, stockUp, workAlong } from '#/bots/party/company.js';
+import { gearFor, lacksShield, quarryIn } from '#/bots/party/plan.js';
 import Team from '#/bots/party/Team.js';
+import { dealingWith } from '#/bots/skills/deals.js';
 import { attackers, fight, health, isInCombat, rations, take, wants } from '#/bots/skills/fight.js';
 import { eatUp } from '#/bots/skills/provisions.js';
 import { nearestBank } from '#/bots/skills/bank.js';
-import { trade } from '#/bots/skills/trade.js';
+import { askForShield, DRAGON_SHIELD } from '#/bots/skills/shield.js';
+import { plainOf, trade } from '#/bots/skills/trade.js';
 import Npc from '#/engine/entity/Npc.js';
-import type Obj from '#/engine/entity/Obj.js';
+import Obj from '#/engine/entity/Obj.js';
 import Player from '#/engine/entity/Player.js';
 import { PlayerStat } from '#/engine/entity/PlayerStat.js';
 import World from '#/engine/World.js';
@@ -28,9 +33,11 @@ import World from '#/engine/World.js';
 const COMPANY = 'company';
 const HELPING = 'fighting';
 const WAITING = 'waiting for a friend';
+const PREPARING = 'getting food and gear';
+const RETURNING = 'going back to a friend';
 
 /** Ticks without a sign of life after which we stop waiting for somebody. */
-const PATIENCE = { loggedOut: 250, lost: 500, idle: 300, asleep: 1500, errand: 1000, corpse: 300 };
+const PATIENCE = { loggedOut: 250, serverDown: 1500, lost: 500, idle: 300, asleep: 1500, errand: 1000, corpse: 300, loot: Obj.REVEAL };
 /** Ticks that we have for a human who wants to do something together, no matter how late it is: an hour. */
 const EVENING = 6000;
 
@@ -43,7 +50,10 @@ interface Trail extends Place {
     seenAt: number;
     /** Tick at which they left the game, or -1. */
     goneAt: number;
+    /** How long we wait for them to come back. */
+    patience: number;
     down: boolean;
+    human: boolean;
 }
 
 /** Somewhere to stay instead of going along. */
@@ -55,6 +65,19 @@ interface Post extends Place {
     /** Do not stay longer than this. */
     until: number;
     reached: boolean;
+}
+
+/** What it takes to find each other again after the server was down. */
+export interface TeamContext {
+    /** Everybody else. */
+    members: { username: string; name: string; human: boolean }[];
+    /** Username of the one we go along with, if that is not us. */
+    leader: string | null;
+    joins: boolean;
+    plan: string | null;
+    post: (Place & { name: string; meet: boolean; patience: number | null }) | null;
+    /** Whether we are doing something by ourselves first. */
+    errand: boolean;
 }
 
 /** One of the things to do in company. The first one on the list that is due has the body. */
@@ -85,6 +108,8 @@ export default class Party implements Faculty {
     /** Whether we do what they do and help in fights, as opposed to just walking along. */
     private joins: boolean = true;
     private since: number = 0;
+    /** What we are going to do together, in words: "hunt blue dragons". */
+    private plan: string | null = null;
 
     private readonly trails: Map<string, Trail> = new Map();
     private post: Post | null = null;
@@ -110,6 +135,10 @@ export default class Party implements Faculty {
     /** Until when we stay out of harm's way after a narrow escape. */
     private mendingUntil: number = -1;
     private bankedAt: number = -1000;
+    /** Whether we left the ones who come along with us alone for a moment, and have to go back to them. */
+    private wentOff: boolean = false;
+    /** Drops of what we killed last that we take no matter what they are worth. */
+    private treats: ReadonlySet<string> = new Set();
     private lootUntil: number = -1;
     /** Food we left for somebody, by tile. */
     private readonly gifts: Set<string> = new Set();
@@ -160,14 +189,29 @@ export default class Party implements Faculty {
         return player && player.slot !== -1 ? player : null;
     }
 
+    /** Everybody else in the team who is in the game. */
+    private get others(): Player[] {
+        return [...this.members].map(name => this.find(name)).filter(player => player !== null);
+    }
+
     /** Everybody in the team that we can see. */
     private get friends(): Player[] {
         return this.bot.eyes.players(other => this.isMember(other) && !isDown(other));
     }
 
-    /** Whether there is a human among the people we are with. */
+    /** Name of a human among the people we are with, if there is one. */
+    get human(): string | null {
+        const username = [...this.members].find(name => this.isHumanName(name));
+        return username === undefined ? null : this.nameOf(username);
+    }
+
     get hasHuman(): boolean {
-        return [...this.members].some(name => this.isHumanName(name));
+        return this.human !== null;
+    }
+
+    /** The humans among those who are with us and can hear us. */
+    get humansNearby(): Player[] {
+        return this.friends.filter(isHuman);
     }
 
     private get humanAround(): boolean {
@@ -176,7 +220,7 @@ export default class Party implements Faculty {
 
     private isHumanName(username: string): boolean {
         const player = this.find(username);
-        return !player || isHuman(player);
+        return player ? isHuman(player) : (this.trails.get(username)?.human ?? this.bot.memory.recall(this.nameOf(username))?.human ?? false);
     }
 
     private nameOf(username: string): string {
@@ -184,7 +228,7 @@ export default class Party implements Faculty {
     }
 
     private get leaderName(): string {
-        return this.leader === null ? 'nobody' : this.nameOf(this.leader);
+        return this.leader === null ? 'the others' : this.nameOf(this.leader);
     }
 
     // ---- in words
@@ -204,6 +248,9 @@ export default class Party implements Faculty {
     describe(): string {
         const { bot } = this;
         const lines: string[] = [];
+        if (this.plan) {
+            lines.push(`What you agreed to do together: ${this.plan}.`);
+        }
         if (this.leader === null) {
             lines.push('They come along with you, so you decide where to go. You help them when they are attacked.');
         } else if (this.errand) {
@@ -254,7 +301,7 @@ export default class Party implements Faculty {
     // ---- joining and leaving
 
     /** Teams up with somebody: we go along with them, or they come along with us. */
-    join(player: Player, options: { lead?: boolean; joins?: boolean } = {}): void {
+    join(player: Player, options: { lead?: boolean; joins?: boolean; plan?: string } = {}): void {
         const { bot } = this;
         const me = bot.player.username;
         if (this.team && this.leader !== null && !this.isMember(player)) {
@@ -267,30 +314,48 @@ export default class Party implements Faculty {
         this.leader = options.lead || this.isFollowedBy(player) ? null : player.username;
         this.joins = options.joins ?? true;
         this.goAlong();
+        if (isNew) {
+            this.plan = null;
+            this.armed = false;
+            this.since = World.currentTick;
+            this.remarks.clear();
+        }
+        if (options.plan) {
+            this.agreeOn(options.plan);
+        }
         if (!isNew) {
             return;
         }
-        this.since = World.currentTick;
-        this.armed = false;
-        this.remarks.clear();
         // walking is no longer something to stop for when somebody talks
         bot.mind.cancel('going somewhere');
         bot.mind.cancel('talking');
-        bot.memory.meet(player.displayName);
+        bot.memory.meet(player.displayName).human ||= isHuman(player);
         bot.memory.feel(player.displayName, 0.05);
         if (isHuman(player)) {
+            World.bots?.treasure(bot, player.username);
             bot.bedtime = Math.max(bot.bedtime, this.since + EVENING);
         } else {
-            (player as Player & { bot: Bot }).bot.party.welcome(bot.player, this.leader !== null);
+            this.companion(player.username)?.welcome(bot.player, this.leader !== null);
         }
+    }
+
+    /** Decides what to do together, and gets what that takes before anything else. */
+    private agreeOn(plan: string): void {
+        this.plan = plan;
+        this.armed = false;
+        this.needsSupplies ||= this.joins && this.quarryOfPlan !== null && (lacksShield(this.bot, this.quarryOfPlan) || isUnarmed(this.bot) || (isHungry(this.bot) && bankedRations(this.bot) > 0));
+    }
+
+    /** What we are out to kill, if that is what we agreed on. */
+    private get quarryOfPlan(): Quarry | null {
+        return this.plan ? quarryIn(this.plan) : null;
     }
 
     private isFollowedBy(player: Player): boolean {
         const seen: Set<string> = new Set();
         for (let name: string | null = player.username; name !== null && !seen.has(name);) {
             seen.add(name);
-            const other: Player | null = this.find(name);
-            name = other && !isHuman(other) ? (other as Player & { bot: Bot }).bot.party.leader : null;
+            name = this.companion(name)?.leader ?? null;
             if (name === this.bot.player.username) {
                 return true;
             }
@@ -349,9 +414,9 @@ export default class Party implements Faculty {
             const names = [...this.trails.values()].map(({ name }) => name);
             for (const name of names) {
                 bot.memory.feel(name, 0.1);
-                bot.memory.note(name, 'you teamed up with them before');
+                bot.memory.note(name, `you teamed up with them before${this.plan ? `, to ${this.plan}` : ''}`);
             }
-            bot.memory.record(`went around with ${names.join(' and ')} for ${minutes} minutes`);
+            bot.memory.record(`went around with ${names.join(' and ')} for ${minutes} minutes${this.plan ? `, to ${this.plan}` : ''}`);
             // whatever we were doing before that is long forgotten
             bot.life.stop();
         }
@@ -360,7 +425,7 @@ export default class Party implements Faculty {
             team.disband();
         }
         this.forget();
-        for (const name of [COMPANY, HELPING, WAITING]) {
+        for (const name of [COMPANY, HELPING, WAITING, PREPARING, RETURNING]) {
             bot.mind.cancel(name);
         }
     }
@@ -368,6 +433,7 @@ export default class Party implements Faculty {
     private forget(): void {
         this.leader = null;
         this.joins = true;
+        this.plan = null;
         this.goAlong();
         this.foe = null;
         this.orders = null;
@@ -416,6 +482,50 @@ export default class Party implements Faculty {
         this.remark(`traitor ${username}`, `${displayName}, who you are teamed up with, attacks you`, Urgency.ALARM);
         this.team?.remove(username);
         this.partWith(username);
+    }
+
+    /** Everything worth going on with after the server was down. Only when there is a human who might come back to it. */
+    snapshot(): TeamContext | null {
+        const { leader, joins, plan, post, errand } = this;
+        // some of them may have been sent away already
+        const members = new Set([...this.trails.keys(), ...this.members]);
+        if (!this.team || ![...members].some(username => this.isHumanName(username))) {
+            return null;
+        }
+        return {
+            members: [...members].map(username => ({ username, name: this.nameOf(username), human: this.isHumanName(username) })),
+            leader,
+            joins,
+            plan,
+            post: post && { x: post.x, z: post.z, level: post.level, name: post.name, meet: post.meet, patience: post.until === Infinity ? null : Math.max(0, post.until - World.currentTick) },
+            errand: errand !== null
+        };
+    }
+
+    /**
+     * Goes on with the team we were in when we were last here, after what we were doing by ourselves if there was
+     * something. The others may need a while to get back in.
+     */
+    resume(context: TeamContext, errand: Activity | null): void {
+        const { bot } = this;
+        const now = World.currentTick;
+        for (const { username, name, human } of context.members) {
+            Team.unite(username, bot.player.username);
+            this.trails.set(username, { x: -1, z: -1, level: 0, name, movedAt: now, aliveAt: now, seenAt: now, goneAt: now, patience: PATIENCE.serverDown, down: false, human });
+        }
+        this.leader = context.leader;
+        this.joins = context.joins;
+        this.since = now;
+        if (context.plan) {
+            this.agreeOn(context.plan);
+        }
+        if (context.post) {
+            this.settle(context.post, context.post.patience ?? Infinity);
+        }
+        if (context.errand && errand) {
+            this.goOnErrand(errand);
+        }
+        bot.bedtime = Math.max(bot.bedtime, now + EVENING);
     }
 
     reset(): void {
@@ -508,7 +618,7 @@ export default class Party implements Faculty {
         }
         for (const username of this.members) {
             const player = this.find(username);
-            const trail = this.trails.get(username) ?? { x: -1, z: -1, level: 0, name: this.nameOf(username), movedAt: now, aliveAt: now, seenAt: now, goneAt: -1, down: false };
+            const trail = this.trails.get(username) ?? { x: -1, z: -1, level: 0, name: this.nameOf(username), movedAt: now, aliveAt: now, seenAt: now, goneAt: -1, patience: PATIENCE.loggedOut, down: false, human: this.isHumanName(username) };
             this.trails.set(username, trail);
             if (!player) {
                 this.miss(username, trail);
@@ -516,8 +626,10 @@ export default class Party implements Faculty {
             }
             if (trail.goneAt !== -1) {
                 trail.goneAt = -1;
+                trail.patience = PATIENCE.loggedOut;
                 trail.aliveAt = now;
-                this.remark(`back ${username}`, `${trail.name} is back in the game`);
+                trail.seenAt = now;
+                this.remark(`back ${username}`, `${trail.name} is back in the game${this.plan ? `, and you were going to ${this.plan} together` : ''}`, isHuman(player) ? Urgency.OVERHEARD : Urgency.BANTER);
             }
             if (player.x !== trail.x || player.z !== trail.z || player.level !== trail.level) {
                 trail.movedAt = now;
@@ -550,10 +662,24 @@ export default class Party implements Faculty {
         if (trail.goneAt === -1) {
             trail.goneAt = now;
             this.remark(`gone ${username}`, `${trail.name} left the game, maybe they come right back`, Urgency.BANTER, 50);
-        } else if (now - trail.goneAt > PATIENCE.loggedOut) {
+        } else if (now - trail.goneAt > trail.patience && !this.friendsWaitingFor(username)) {
             this.team?.remove(username);
             this.partWith(username);
         }
+    }
+
+    /** Whether others in the team have not given up on somebody yet. */
+    private friendsWaitingFor(username: string): boolean {
+        return [...this.members].some(name => {
+            const trail = this.companion(name)?.trails.get(username);
+            return trail && trail.goneAt !== -1 && World.currentTick - trail.goneAt <= trail.patience;
+        });
+    }
+
+    /** The side of this story of another bot in the team. */
+    private companion(username: string): Party | null {
+        const player = this.find(username);
+        return player && !isHuman(player) ? (player as Player & { bot: Bot }).bot.party : null;
     }
 
     private mourn(player: Player, trail: Trail): void {
@@ -630,6 +756,11 @@ export default class Party implements Faculty {
         }
     }
 
+    /** Whether we have something that belongs to a human who is with us. */
+    private get owesHuman(): boolean {
+        return this.humansNearby.some(({ username }) => this.bot.memory.haul.dueTo(username) > 100);
+    }
+
     /** At the end of the day we say goodbye before we go. */
     private goesToBed(): boolean {
         const { bot } = this;
@@ -637,7 +768,7 @@ export default class Party implements Faculty {
         if (now < bot.bedtime - 60) {
             return false;
         }
-        this.remark('bedtime', 'it is getting late and you have to go in a minute. Say goodbye to the others', Urgency.ALARM, 10000);
+        this.remark('bedtime', `it is getting late and you have to go in a minute. Say goodbye to the others${this.owesHuman ? ', and give them their share of the loot' : ''}`, Urgency.ALARM, 10000);
         if (now > bot.bedtime + 40 && (!bot.cortex.inConversation || now > bot.bedtime + 200) && !isInCombat(bot)) {
             this.leave();
             bot.life.stop();
@@ -651,9 +782,9 @@ export default class Party implements Faculty {
         { name: () => 'running for your life', rank: Priority.DANGER, due: () => this.isLosing, flow: () => this.run() },
         { name: () => 'getting food and gear from the bank', rank: Priority.PARTY, due: () => this.needsSupplies && !isInCombat(this.bot), flow: () => this.resupply() },
         { name: () => 'getting your breath back', rank: Priority.COMPANY, due: () => this.isMending, flow: () => this.mend() },
+        { name: () => 'picking up what you got', rank: Priority.COMPANY, due: () => this.pickings, flow: () => this.collect(), leash: 10 },
         { name: () => (this.foe ? `fighting ${nameOf(this.foe)} together with ${this.leaderName}` : 'fighting'), rank: Priority.PARTY, due: () => this.spotFoe(), flow: () => this.brawl(), leash: 10 },
         { name: () => `going after ${this.leaderName}`, rank: Priority.COMPANY, due: () => this.isBehind, flow: () => this.catchUp() },
-        { name: () => 'picking up what you got', rank: Priority.COMPANY, due: () => this.spoils(), flow: () => this.collect(), leash: 10 },
         { name: () => 'sharing your food', rank: Priority.TRADE, due: () => this.needy(), flow: () => this.share(), leash: 10 },
         { name: () => `using the bank together with ${this.leaderName}`, rank: Priority.TRADE, due: () => this.couldBank, flow: () => this.useBank(), leash: 14 },
         { name: () => `${this.chore?.chore.name ?? 'working'} next to ${this.leaderName}`, rank: Priority.COMPANY, due: () => this.canJoinIn, flow: () => this.joinIn(), leash: 10 },
@@ -752,7 +883,7 @@ export default class Party implements Faculty {
     private guide(leader: Player): Player {
         const { bot } = this;
         const line = bot.eyes
-            .players(other => other !== leader && this.isMember(other) && !isHuman(other) && (other as Player & { bot: Bot }).bot.party.isLeader(leader) && distance(other, leader) <= 4)
+            .players(other => other !== leader && this.isMember(other) && this.companion(other.username)?.isLeader(leader) === true && distance(other, leader) <= 4)
             .filter(other => other.username < bot.player.username)
             .sort((a, b) => (a.username < b.username ? 1 : -1));
         return line[0] ?? leader;
@@ -791,6 +922,10 @@ export default class Party implements Faculty {
                 return target;
             }
         }
+        if (this.isTradingInTeam) {
+            // they are waiting for us, so we only finish what is after us
+            return pursuers(bot, bot.player).find(foe => this.canTake(foe)) ?? null;
+        }
         if (this.grudge && (!this.isThere(this.grudge) || !this.post || distance(this.grudge, this.post) > 12)) {
             this.grudge = null;
         }
@@ -828,6 +963,11 @@ export default class Party implements Faculty {
             return this.foe;
         }
         return usable[0] ?? (leader && this.lookForAnother(leader));
+    }
+
+    private get isTradingInTeam(): boolean {
+        const partner = dealingWith(this.bot);
+        return partner !== null && this.members.has(partner);
     }
 
     /** Whether something is still around and alive. */
@@ -903,14 +1043,15 @@ export default class Party implements Faculty {
         try {
             if (!this.armed) {
                 this.armed = true;
-                yield* armUp(bot);
+                yield* armUp(bot, this.gear);
             }
             yield* rest(bot.between(1, 2));
             const stop = () => this.spotFoe() !== foe;
             const result = foe instanceof Npc ? yield* fight(bot, foe, { unless: stop, patience: 25 }) : yield* fightPlayer(bot, foe, stop);
             const now = World.currentTick;
             if (result === 'won') {
-                this.lootUntil = now + 25;
+                this.lootUntil = now + PATIENCE.loot;
+                this.treats = new Set(foe instanceof Npc ? QUARRIES.find(({ npcs }) => npcs.includes(npcDebugName(foe.type)))?.keep : []);
             } else if (result !== 'stopped') {
                 this.shunned.set(foe, now + (result === 'taken' ? 10 : 40));
             }
@@ -924,12 +1065,16 @@ export default class Party implements Faculty {
             if (this.team?.target === foe && result === 'won') {
                 this.team.target = null;
             }
+            if (isHungry(bot) && now - bot.senses.lastHurt < 100) {
+                const pieces = bot.pack.items(type => foods.has(type.id)).length;
+                this.remark('food', pieces === 0 ? 'you have no food left' : `you are running out of food, you have ${pieces} left`, Urgency.BANTER, 600);
+            }
+            if (result === 'won') {
+                // it takes a moment to fall over
+                yield* until(() => this.spoils() || pursuers(bot, bot.player).length > 0, 5);
+            }
         } finally {
             this.foe = null;
-        }
-        if (isHungry(bot) && World.currentTick - bot.senses.lastHurt < 100) {
-            const pieces = bot.pack.items(type => foods.has(type.id)).length;
-            this.remark('food', pieces === 0 ? 'you have no food left' : `you are running out of food, you have ${pieces} left`, Urgency.BANTER, 600);
         }
     }
 
@@ -958,16 +1103,13 @@ export default class Party implements Faculty {
 
     /** Fights and takes what comes out of it, for as long as there is something to fight. */
     private *help(): Flow<void> {
-        const { bot } = this;
         while (this.spotFoe()) {
             yield* this.brawl();
-            // it takes a moment to fall over
-            yield* until(() => this.spotFoe() || this.spoils(), 5);
-            while (!this.spotFoe() && this.spoils()) {
+            while (this.pickings) {
                 yield* this.collect();
             }
         }
-        bot.hands.stop();
+        this.bot.hands.stop();
     }
 
     // ---- when it goes wrong
@@ -998,22 +1140,36 @@ export default class Party implements Faculty {
     /** Gets whatever the bank has to get back into the fight, for example after dying. */
     private *resupply(): Flow<void> {
         const { bot } = this;
-        if (!isUnarmed(bot) && (!isHungry(bot) || bankedRations(bot) === 0)) {
+        if (lacksShield(bot, this.quarryOfPlan) && bot.pack.owned(DRAGON_SHIELD) === 0) {
+            this.remark('shield', `you ask the Duke of Lumbridge for a shield against dragons before you go back to ${this.leaderName}`, 0, 100);
+            if (!(yield* askForShield(bot, () => this.team === null))) {
+                this.remark('no shield', 'you did not get a shield against dragons from the Duke of Lumbridge', Urgency.OVERHEARD, 1000);
+                this.needsSupplies = false;
+                return;
+            }
+        }
+        const isExposed = lacksShield(bot, this.quarryOfPlan) && !bot.pack.has(DRAGON_SHIELD);
+        if (!isUnarmed(bot) && !isExposed && (!isHungry(bot) || bankedRations(bot) === 0)) {
             // nothing to be had there
             this.needsSupplies = false;
-            yield* armUp(bot);
+            yield* armUp(bot, this.gear);
             if (rations(bot) === 0 && health(bot) < 0.5) {
                 this.mendingUntil = World.currentTick + 500;
                 this.remark('mending', `you have ${bot.player.levels[PlayerStat.HITPOINTS]} hitpoints left and no food, also not in the bank, so you stay out of harm's way for a while. Somebody could bring you some`, Urgency.ALARM, 500);
             }
             return;
         }
-        this.remark('supplies', `you get ${isUnarmed(bot) ? 'your gear' : 'food'} from the bank before you go back to ${this.leaderName}`, 0, 100);
-        if (yield* stockUp(bot)) {
+        this.remark('supplies', `you get ${isUnarmed(bot) || isExposed ? 'your gear' : 'food'} from the bank before you go back to ${this.leaderName}`, 0, 100);
+        if (yield* stockUp(bot, nearestBank(bot), this.gear)) {
             this.armed = true;
             yield* eatUp(bot, 0.8);
         }
         this.needsSupplies = false;
+    }
+
+    /** What we have to wear for what we agreed on, whatever else we have. */
+    private get gear(): readonly string[] {
+        return gearFor(this.quarryOfPlan);
     }
 
     /** Whether going back to the others would be the end of us. */
@@ -1042,8 +1198,30 @@ export default class Party implements Faculty {
         if (World.currentTick > this.lootUntil || isDown(player)) {
             return null;
         }
-        const quiver = pack.worn.get(13)?.id ?? -1;
-        return eyes.obj(obj => obj.receiver64 === player.hash64 && !this.gifts.has(`${obj.x},${obj.z}`) && (!pack.isFull || pack.count(obj.type) > 1) && (obj.type === quiver || wants(bot, obj)), 8);
+        const quiver = pack.worn.get(Slot.QUIVER)?.id ?? -1;
+        return eyes.obj(obj => obj.receiver64 === player.hash64 && !this.gifts.has(`${obj.x},${obj.z}`) && (!pack.isFull || pack.count(obj.type) > 1) && (obj.type === quiver || wants(bot, obj, this.treats)), 8);
+    }
+
+    /** The same, as long as nothing more important is going on. The next one to fight can wait, or we would never get to it. */
+    private get pickings(): Obj | null {
+        const obj = this.spoils();
+        const isBusy = () => this.orders !== null || pursuers(this.bot, this.bot.player).length > 0 || this.friends.some(friend => healthOf(friend) < 0.5 && pursuers(this.bot, friend).length > 0);
+        return obj && !isBusy() ? obj : null;
+    }
+
+    /** We picked up something that came out of a fight. When others were there it is not only ours. */
+    gained(id: number, count: number): void {
+        const { bot } = this;
+        const present = this.friends.map(friend => friend.username);
+        if (present.length === 0 || id === bot.pack.worn.get(Slot.QUIVER)?.id) {
+            return;
+        }
+        bot.memory.haul.add(plainOf(id), count, present);
+        for (const username of present) {
+            if (this.isHumanName(username)) {
+                World.bots?.treasure(bot, username);
+            }
+        }
     }
 
     private *collect(): Flow<void> {
@@ -1052,13 +1230,17 @@ export default class Party implements Faculty {
         if (!obj) {
             return;
         }
-        const name = itemName(obj.type, obj.count);
-        const value = worth(obj.type, obj.count);
+        const { count } = obj;
+        const name = itemName(obj.type, count);
+        const value = worth(obj.type, count);
         yield* rest(1);
         if (!(yield* take(bot, obj))) {
             this.gifts.add(`${obj.x},${obj.z}`);
-        } else if (value >= Math.max(200, bot.pack.wealth * 0.02)) {
-            this.remark(`drop ${obj.type}`, `you got ${name} from a kill${isMulti(bot.player) ? ', which the others helped with, so you could offer it to them' : ''}`, Urgency.BANTER, 50);
+            return;
+        }
+        this.gained(obj.type, count);
+        if (value >= Math.max(200, bot.pack.wealth * 0.02)) {
+            this.remark(`drop ${obj.type}`, `you got ${name} from a kill`, Urgency.BANTER, 50);
         }
     }
 
@@ -1092,8 +1274,9 @@ export default class Party implements Faculty {
         this.sharedAt.set(friend.username, World.currentTick + 200);
         const what = gift.map(({ item, count }) => itemName(item, count)).join(' and ');
         this.remark(`share ${friend.username}`, `${friend.displayName} has only ${friend.levels[PlayerStat.HITPOINTS]} hitpoints left and nothing to eat, so you ask them for a trade to give them ${what}`, Urgency.ALARM, 50);
-        if (!isHuman(friend)) {
-            (friend as Player & { bot: Bot }).bot.party.giver = { name: bot.name, until: World.currentTick + 60 };
+        const companion = this.companion(friend.username);
+        if (companion) {
+            companion.giver = { name: bot.name, until: World.currentTick + 60 };
         }
         const outcome = yield* handOver(bot, friend, gift);
         if (outcome === 'given') {
@@ -1121,7 +1304,7 @@ export default class Party implements Faculty {
         const leader = this.leaderPlayer;
         // when the others move on halfway we try again at the next occasion
         this.bankedAt = World.currentTick - 250;
-        if (leader && (yield* stockUp(this.bot, bankAt(leader)))) {
+        if (leader && (yield* stockUp(this.bot, bankAt(leader), this.gear))) {
             this.bankedAt = World.currentTick;
             this.bot.cortex.journal.add('you put your things in the bank and took what you need');
         }
@@ -1159,7 +1342,30 @@ export default class Party implements Faculty {
         if (foe && bot.player.target !== foe) {
             bot.mind.interrupt({ name: HELPING, priority: Priority.PARTY, ttl: 3, flow: () => this.help() });
         } else if (this.leader === null && !foe) {
-            this.waitForOthers();
+            if (this.needsSupplies && !isInCombat(bot)) {
+                bot.mind.interrupt({ name: PREPARING, priority: Priority.PARTY, ttl: 3, flow: () => this.resupply() });
+                this.leaveBehind();
+            } else {
+                this.waitForOthers();
+            }
+        }
+    }
+
+    /** We are on some business of our own, and the others do not need to come along for that. They did not get lost, we left them there. */
+    private leaveBehind(wentOff: boolean = true): void {
+        for (const trail of this.trails.values()) {
+            trail.seenAt = World.currentTick;
+        }
+        this.wentOff = wentOff;
+    }
+
+    /** Goes to somebody who comes along with us, also when they do not stay where they are. */
+    private *rejoin(player: Player): Flow<void> {
+        const { bot } = this;
+        const isNear = () => bot.eyes.sees(player) && bot.eyes.distanceTo(player) <= 4;
+        for (let failures = 0; failures < 3 && !isNear() && this.isMember(player) && this.find(player.username) === player;) {
+            failures = (yield* goAfter(bot, player, isNear)) ? 0 : failures + 1;
+            yield* rest(1);
         }
     }
 
@@ -1167,8 +1373,27 @@ export default class Party implements Faculty {
     private waitForOthers(): void {
         const { bot } = this;
         const now = World.currentTick;
+        const { focus } = bot.mind;
+        if (focus && focus.priority >= Priority.TRADE && focus.name !== WAITING) {
+            // getting something for them from the bank, for example
+            this.leaveBehind(focus.name !== RETURNING);
+            return;
+        }
+        if (this.wentOff) {
+            this.wentOff = false;
+            const behind = this.others.find(player => isHuman(player) && (!bot.eyes.sees(player) || bot.eyes.distanceTo(player) > 8));
+            if (behind) {
+                bot.mind.interrupt({ name: RETURNING, priority: Priority.PARTY, ttl: 20, flow: () => this.rejoin(behind) });
+                return;
+            }
+        }
         for (const [username, trail] of this.trails) {
             const player = this.find(username);
+            if (!player && trail.patience === PATIENCE.serverDown && now - trail.goneAt < PATIENCE.idle) {
+                // they are probably on their way, and would not find us if we went on without them
+                bot.mind.interrupt({ name: WAITING, priority: Priority.PARTY, ttl: 3, flow: () => until(() => this.find(username), 50) });
+                return;
+            }
             if (!player || !isHuman(player)) {
                 continue;
             }

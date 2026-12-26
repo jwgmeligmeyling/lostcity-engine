@@ -15,6 +15,7 @@ Environment.easyStartup = false;
 const { default: World } = await import('#/engine/World.js');
 const { default: BotManager } = await import('#/bots/BotManager.js');
 const { default: Bot } = await import('#/bots/Bot.js');
+const { clock, TICK } = await import('#/bots/clock.js');
 const { invId, objId } = await import('#/bots/ids.js');
 const { default: ObjType } = await import('#/cache/config/ObjType.js');
 const { default: PathingEntity } = await import('#/engine/entity/PathingEntity.js');
@@ -22,6 +23,7 @@ const { PlayerStatMap } = await import('#/engine/entity/PlayerStat.js');
 const { activities } = await import('#/bots/life/activities/index.js');
 const { default: Lexicon } = await import('#/bots/lore/lexicon.js');
 const { default: ThinkTank } = await import('#/bots/llm/ThinkTank.js');
+const { toSafeName } = await import('#/util/JString.js');
 
 import type BotManagerType from '#/bots/BotManager.js';
 import type BotType from '#/bots/Bot.js';
@@ -64,7 +66,7 @@ export interface Scenario {
 
 /** Boots a private world without network, as fast as the machine allows. Accounts are kept in a temporary folder. */
 export class Lab {
-    readonly manager: BotManagerType;
+    manager: BotManagerType;
 
     private constructor(readonly dir: string) {
         this.manager = new BotManager({ dir, count: -1 });
@@ -73,6 +75,9 @@ export class Lab {
     static async open(options: { tickRate?: number } = {}): Promise<Lab> {
         const lab = new Lab(fs.mkdtempSync(path.join(os.tmpdir(), 'bots-lab-')));
         World.tickRate = options.tickRate ?? 0;
+        // minutes go by in seconds here, also for whoever remembers how long ago something was
+        const opened = Date.now();
+        clock.now = () => opened + World.currentTick * TICK;
         await World.start(false, true);
         lab.manager.open();
         return lab;
@@ -91,9 +96,18 @@ export class Lab {
     /**
      * Replaces the language model by a function that gets to see the prompt and returns the tools to call, so that a
      * scenario can check what happens with a decision without depending on the mood of a real model. Null turns it off.
+     * Answers after a number of ticks.
      */
-    tune(think: ((prompt: Prompt) => ToolCall[]) | null): void {
-        this.manager.tank = new ThinkTank(think && { label: 'a script', think: async prompt => ({ calls: think(prompt), usage: { input: 0, cached: 0, output: 0 } }) }, { callsPerMinute: 1e6, concurrency: 100, dailyTokens: 0 });
+    tune(think: ((prompt: Prompt) => ToolCall[]) | null, ticks: number = 0): void {
+        const model = think && {
+            label: 'a script',
+            think: async (prompt: Prompt) => {
+                const calls = think(prompt);
+                await this.run(ticks);
+                return { calls, usage: { input: 0, cached: 0, output: 0 } };
+            }
+        };
+        this.manager.tank = new ThinkTank(model, { callsPerMinute: 1e6, concurrency: 100, dailyTokens: 0 });
     }
 
     log(bot: BotType, topic: string, detail: string): void {
@@ -112,10 +126,6 @@ export class Lab {
             persona.typingSpeed = 4;
         }
         const bot = this.manager.login(persona, player => customize(player, setup));
-        bot.bedtime = Infinity;
-        if (!setup.events) {
-            Object.defineProperty(bot.player, 'afkEventReady', { get: () => false, set: () => {} });
-        }
         if (setup.activity) {
             const activity = activities.find(candidate => candidate.name === setup.activity);
             if (!activity) {
@@ -127,8 +137,26 @@ export class Lab {
             }
             bot.life.forced = { activity, order: { ...setup.order, place: place?.value } };
         }
-        if (setup.script || setup.puppet) {
-            const script = setup.script;
+        // every scenario starts from scratch, whatever this one was doing in the last
+        bot.memory.context = null;
+        return this.letIn(bot, setup);
+    }
+
+    /** Lets somebody in who was here before the {@link restart}, with whatever they remember. */
+    async welcomeBack(name: string, setup: Pick<Setup, 'events' | 'puppet' | 'script'> = {}): Promise<BotType> {
+        const account = this.manager['accounts'].get(toSafeName(name));
+        if (!account) {
+            throw new Error(`Nobody called ${name} ever played here`);
+        }
+        return this.letIn(this.manager.login(account.persona), setup);
+    }
+
+    private async letIn(bot: BotType, { events, puppet, script }: Setup): Promise<BotType> {
+        bot.bedtime = Infinity;
+        if (!events) {
+            Object.defineProperty(bot.player, 'afkEventReady', { get: () => false, set: () => {} });
+        }
+        if (script || puppet) {
             bot.life.live = function* () {
                 if (script) {
                     yield* script(bot) as Flow<void>;
@@ -138,11 +166,11 @@ export class Lab {
                 }
             };
         }
-        if (setup.puppet) {
+        if (puppet) {
             bot.numb = true;
         }
         if (!(await this.until(() => bot.player.slot !== -1, 10))) {
-            throw new Error(`${persona.name} could not log in`);
+            throw new Error(`${bot.persona.name} could not log in`);
         }
         return bot;
     }
@@ -176,8 +204,33 @@ export class Lab {
         }
     }
 
+    /**
+     * Shuts down the server and starts it again: everybody leaves the way they do then, and all that is left of them is
+     * what is on disk. The clock moves on by a number of minutes in the meantime. With a count, others log in by themselves.
+     */
+    async restart(minutes: number = 1, count: number = -1): Promise<void> {
+        const { tank } = this.manager;
+        this.manager.target = -1;
+        const shutdown = World.shutdownTick;
+        World.shutdownTick = World.currentTick;
+        for (const bot of this.manager.bots) {
+            bot.player.logout();
+            World.removePlayer(bot.player);
+        }
+        World.shutdownTick = shutdown;
+        await this.run(3);
+        const { now } = clock;
+        clock.now = () => now() + minutes * 60_000;
+        this.manager = new BotManager({ dir: this.dir, count });
+        this.manager.open();
+        await this.run(3);
+        this.manager.tank = tank;
+    }
+
     /** Sends everybody away. */
     async clear(): Promise<void> {
+        // or else others come in their place
+        this.manager.target = -1;
         const gone = await this.until(() => {
             // refused while they are in the middle of something, so keep asking
             for (const { player } of this.manager.bots) {

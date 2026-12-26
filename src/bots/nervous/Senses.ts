@@ -78,7 +78,7 @@ export default class Senses {
         if (message instanceof MessageGame) {
             this.hear(message.msg);
         } else if (message instanceof MessagePrivate) {
-            this.notice({ kind: 'whisper', from: toDisplayName(fromBase37(message.from)), text: message.msg });
+            this.notice({ kind: 'whisper', from: toDisplayName(fromBase37(message.from)), text: message.msg.trim() });
         } else if (message instanceof UpdateStat) {
             this.feelStat(message);
         } else if (message instanceof IfSetText) {
@@ -171,7 +171,7 @@ export default class Senses {
             }
 
             if (other.masks & PlayerInfoProt.CHAT && other.chatMessage) {
-                this.notice({ kind: 'chat', from: other, text: unpackChat(other.chatMessage), distance: this.bot.eyes.distanceTo(other) });
+                this.notice({ kind: 'chat', from: other, text: unpackChat(other.chatMessage).trim(), distance: this.bot.eyes.distanceTo(other) });
             }
 
             if (other.masks & PlayerInfoProt.SPOT_ANIM && this.bot.lore.levelUpSpotanims.has(other.spotanimId)) {

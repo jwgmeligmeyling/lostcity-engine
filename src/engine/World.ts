@@ -531,6 +531,9 @@ class World {
 
             printError('Removing all players...');
 
+            // so that whoever is in the middle of something can go on with that afterwards
+            this.shutdownTick = this.currentTick;
+
             for (const player of this.playerLoop.all()) {
                 this.removePlayer(player);
             }
@@ -1305,16 +1308,20 @@ class World {
 
     private savePlayers(): void {
         for (const player of this.playerLoop.all()) {
-            if (this.bots?.save(player)) {
-                continue;
-            }
-
-            this.loginThread.postMessage({
-                type: 'player_autosave',
-                username: player.username,
-                save: player.save()
-            });
+            this.savePlayer(player);
         }
+    }
+
+    savePlayer(player: Player): void {
+        if (this.bots?.save(player)) {
+            return;
+        }
+
+        this.loginThread.postMessage({
+            type: 'player_autosave',
+            username: player.username,
+            save: player.save()
+        });
     }
 
     enqueueScript(script: ScriptState, delay: number = 0): void {

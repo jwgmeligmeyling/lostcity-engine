@@ -77,6 +77,8 @@ function safeExit() {
 
 process.on('SIGINT', safeExit);
 process.on('SIGTERM', safeExit);
+// somebody closed the window that we run in
+process.on('SIGHUP', safeExit);
 
 process.on('uncaughtException', function (err) {
     printException('Uncaught exception', err);

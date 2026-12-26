@@ -4,20 +4,32 @@ import Hands from '#/bots/body/Hands.js';
 import Legs from '#/bots/body/Legs.js';
 import Mouth from '#/bots/body/Mouth.js';
 import Pack from '#/bots/body/Pack.js';
-import Cortex from '#/bots/cortex/Cortex.js';
+import { ago, clock } from '#/bots/clock.js';
+import Cortex, { LooseEnd } from '#/bots/cortex/Cortex.js';
+import { Entry } from '#/bots/cortex/Journal.js';
 import Events from '#/bots/life/Events.js';
-import Life from '#/bots/life/Life.js';
+import Life, { LifeContext } from '#/bots/life/Life.js';
 import Lore from '#/bots/Lore.js';
 import Attention from '#/bots/nervous/Attention.js';
 import Faculty from '#/bots/nervous/Faculty.js';
 import Mind from '#/bots/nervous/Mind.js';
 import Reflexes from '#/bots/nervous/Reflexes.js';
 import Senses from '#/bots/nervous/Senses.js';
-import Party from '#/bots/party/Party.js';
+import Party, { TeamContext } from '#/bots/party/Party.js';
 import { Persona } from '#/bots/persona/Persona.js';
 import Memory from '#/bots/social/Memory.js';
 import World from '#/engine/World.js';
 import { printDebug, printException } from '#/util/Logger.js';
+
+/** What somebody was in the middle of. Saved with their account, so that they go on with it after the server was down. */
+export interface Context {
+    at: number;
+    journal: readonly Entry[];
+    life: LifeContext | null;
+    team: TeamContext | null;
+    /** Conversations that we still have to think about. */
+    talks: readonly LooseEnd[];
+}
 
 /** Observes what bots do, used by the lab and the self test. */
 export type Tracer = (bot: Bot, topic: string, detail: string) => void;
@@ -172,9 +184,43 @@ export default class Bot {
     onLogin(): void {
         this.loggedInAt = World.currentTick;
         this.life.begin();
+        this.pickUpTheThread();
+    }
+
+    /** Goes on where we were when we left. */
+    private pickUpTheThread(): void {
+        const { context } = this.memory;
+        this.memory.context = null;
+        if (!context || this.numb) {
+            return;
+        }
+        this.cortex.journal.restore(context.journal);
+        this.cortex.tieUp(context.talks ?? []);
+        this.cortex.journal.add(`you logged in again, you left ${ago(context.at)}`);
+        const activity = context.life && this.life.resume(context.life);
+        if (context.team) {
+            this.party.resume(context.team, activity);
+        }
+    }
+
+    /** Makes sure that {@link memory} has everything we need to go on where we are now. */
+    collectThoughts(): void {
+        if (this.loggedInAt !== -1) {
+            this.memory.context = { at: clock.now(), journal: this.cortex.journal.toJSON(), life: this.life.snapshot(), team: this.party.snapshot(), talks: this.cortex.loose };
+        }
     }
 
     onLogout(): void {
+        if (this.loggedInAt === -1) {
+            // the world asks more than once when it goes down
+            return;
+        }
+        this.collectThoughts();
+        if (!World.shutdownSoon && this.memory.context) {
+            // going to bed is the end of it, unlike when the world goes down with us in it
+            this.memory.context.life = null;
+            this.memory.context.team = null;
+        }
         this.mind.clear();
         for (const faculty of this.faculties) {
             faculty.reset?.();

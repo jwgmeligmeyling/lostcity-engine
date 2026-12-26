@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import type BotType from '#/bots/Bot.js';
 import { PlayerOption } from '#/bots/body/Hands.js';
+import { TICK } from '#/bots/clock.js';
 import { locId, npcName, objId, varpId } from '#/bots/ids.js';
 import type { ToolCall } from '#/bots/llm/Model.js';
 import { Priority } from '#/bots/nervous/Mind.js';
@@ -26,6 +27,8 @@ import { without } from '#tools/bots/harness.js';
 
 const HUMAN = 'Grandpa Axe';
 const FIGHTER = { attack: 40, strength: 40, defence: 40, hitpoints: 40, woodcutting: 1 };
+const KNIGHT = { attack: 75, strength: 75, defence: 75, hitpoints: 75, prayer: 45 };
+const RUNE = ['rune_scimitar', 'rune_chainbody', 'rune_platelegs', 'rune_full_helm', 'rune_kiteshield'];
 const IRON = ['iron_scimitar', 'iron_platebody', 'iron_platelegs', 'iron_full_helm', 'iron_kiteshield'];
 
 const call = (name: string, input: Record<string, unknown> = {}): ToolCall => ({ name, input }) as ToolCall;
@@ -280,7 +283,7 @@ const scenarios: Scenario[] = [
             assert(gained.filter(xp => xp > 0).length >= 2, `they did not help each other: ${gained}`);
             // whoever ran out of food may have left, but nobody stayed until the end
             for (const bot of [one, two]) {
-                assert(!isDown(bot.player) && !bot.cortex.journal.recalls('you died', 700), `${bot.name} died`);
+                assert(!isDown(bot.player) && !bot.cortex.journal.recalls('you died', 700 * TICK), `${bot.name} died`);
             }
         })
     },
@@ -672,6 +675,161 @@ const scenarios: Scenario[] = [
         }
     },
     {
+        name: 'party: gets a shield out of the bank to hunt dragons',
+        run: async lab => {
+            respond(lab, [
+                [/already did something/, () => [say('k just gettin my shield')]],
+                [/hunt blue dragons/, () => [call('team_up', { player: HUMAN, plan: 'hunt blue dragons' })]]
+            ]);
+            const human = await spawnHuman(lab, { at: [3185, 3436] });
+            const bot = await spawnFriend(lab, { at: [3183, 3432], stats: KNIGHT, inv: ['lobster:10'], worn: RUNE, bank: ['antidragonbreathshield', 'lobster:200'] });
+            human.mouth.say('mithblade lets hunt blue dragons');
+            await lab.expect('the bot to talk about its shield', () => bot.mouth.recent.includes('k just gettin my shield'), 100);
+            await lab.expect('the bot to wear it', () => bot.pack.wears('antidragonbreathshield'), 200);
+            await lab.expect('the bot back at the human', () => apart(bot, human) <= 4, 100);
+            assert(bot.pack.wears('rune_scimitar') && bot.pack.has('lobster'), 'forgot the rest');
+            assert(bot.party.describe().includes('What you agreed to do together: hunt blue dragons.'), bot.party.describe());
+        }
+    },
+    {
+        name: 'party: asks the duke for a shield when it has none',
+        run: async lab => {
+            respond(lab, [[/hunt dragons/, () => [call('team_up', { player: HUMAN, plan: 'to hunt dragons' }), say('ok need a shield first')]]]);
+            const human = await spawnHuman(lab, { at: [3222, 3218] });
+            const bot = await spawnFriend(lab, { name: 'Dragon Dan', at: [3223, 3219], stats: KNIGHT, inv: ['lobster:20'], worn: RUNE });
+            bot.player.setVar(varpId('dragonquest'), 10);
+            human.mouth.say('dragon dan lets hunt dragons');
+            await lab.expect('the bot to join', () => bot.party.isMember(human.player), 80);
+            await lab.expect('the bot to wear the shield', () => bot.pack.wears('antidragonbreathshield'), 400);
+            await lab.expect('the bot back at the human', () => apart(bot, human) <= 4, 200);
+        }
+    },
+    {
+        name: 'party: gets its shield first when it leads the way, and leaves the bow at home',
+        run: async lab => {
+            respond(lab, [
+                [/already did something/, () => [say('k just gettin my shield')]],
+                [/lead the way/, () => [call('team_up', { player: HUMAN, plan: 'hunt blue dragons', leader: 'you' })]]
+            ]);
+            const human = await spawnHuman(lab, { at: [3205, 3428] });
+            const bot = await spawnFriend(lab, {
+                at: [3206, 3429],
+                stats: { ...KNIGHT, ranged: 70 },
+                inv: ['lobster:10'],
+                worn: ['magic_shortbow', 'rune_arrow:200'],
+                bank: ['antidragonbreathshield', 'rune_scimitar', 'lobster:200'],
+                activity: 'hanging out',
+                order: { place: 'Varrock square' }
+            });
+            human.mouth.say('mithblade lets hunt blue dragons, lead the way');
+            await lab.expect('the bot to wear the shield', () => bot.pack.wears('antidragonbreathshield'), 300);
+            assert(!bot.party.isFollowing);
+            await lab.expect('the bot back at the human', () => bot.pack.wears('rune_scimitar') && apart(bot, human) <= 5, 150);
+        }
+    },
+    {
+        name: 'party: knows which plans are about monsters',
+        run: async () => {
+            const { quarryIn } = await import('#/bots/party/plan.js');
+            const plans: Record<string, string | null> = {
+                'hunt blue dragons': 'blue dragons',
+                'hunt dragons in taverley': 'green dragons',
+                'kill some cows for hides': 'cows',
+                'cow hunting together': 'cows',
+                'train on hill giants': 'hill giants',
+                'blue dragons': 'blue dragons',
+                'kill the king black dragon': 'king black dragon',
+                'make money': null,
+                'make money by mining': null,
+                'see the king': null,
+                'fish trout at barbarian village': null,
+                'buy a dragon scimitar': null,
+                'do the cooks quest': null,
+                'blue dragons in Taverley': 'blue dragons',
+                'farm blue dragons': 'blue dragons',
+                'take on some hill giants': 'hill giants'
+            };
+            for (const [plan, quarry] of Object.entries(plans)) {
+                assert.equal(quarryIn(plan)?.name ?? null, quarry, plan);
+            }
+        }
+    },
+    {
+        name: 'party: divides the loot fairly, whoever comes, goes and pays',
+        run: async () => {
+            const { default: Haul } = await import('#/bots/party/Haul.js');
+            const { worth } = await import('#/bots/lore/prices.js');
+            const bones = objId('dragon_bones');
+            const each = worth(bones);
+            const plenty = () => 1000;
+            const about = (value: number, wanted: number, what: string) => assert(Math.abs(value - wanted) <= each, `${what}: ${value} instead of ${wanted}`);
+
+            let haul = new Haul();
+            haul.add(bones, 300, ['a', 'y']);
+            haul.add(bones, 2, ['a']);
+            about(haul.dueTo('a'), 101 * each, 'after the other one left');
+            haul.add(bones, 30, ['a', 'late']);
+            about(haul.dueTo('late'), 10 * each, 'for who came later');
+
+            haul = new Haul();
+            haul.add(bones, 10, ['a']);
+            const share = haul.shareOf('a', plenty);
+            assert.deepEqual(share, [{ id: bones, count: 5, noted: false }]);
+            haul.handOver('a', share, 5 * each);
+            assert.equal(haul.dueTo('a'), 0);
+            // what we did with our own five is nobody's business
+            haul.add(bones, 4, ['a']);
+            about(haul.dueTo('a'), 2 * each, 'of what came after that');
+            assert.deepEqual(
+                haul.shareOf('a', () => 4),
+                [{ id: bones, count: 2, noted: false }]
+            );
+
+            haul.writeOff([[bones, 4]]);
+            assert.equal(haul.dueTo('a'), 0, 'still owes what it lost');
+
+            haul = new Haul();
+            const coins = objId('coins');
+            for (let i = 0; i < 3; i++) {
+                haul.add(coins, 100, ['a', 'b']);
+            }
+            assert.deepEqual(haul.shareOf('a', plenty), [{ id: coins, count: 100, noted: false }], 'three times a third');
+        }
+    },
+    {
+        name: 'party: says so when dragons are too much for it',
+        run: async lab => {
+            respond(lab, [
+                [/already did something/, () => [say('no shield m8, il watch')]],
+                [/hunt dragons/, () => [call('team_up', { player: HUMAN, plan: 'hunt dragons' })]]
+            ]);
+            const human = await spawnHuman(lab, { at: [3222, 3218] });
+            const bot = await spawnFriend(lab, { at: [3223, 3219], worn: IRON });
+            human.mouth.say('mithblade lets hunt dragons');
+            await lab.expect('the bot to come clean', () => bot.mouth.recent.includes('no shield m8, il watch'), 100);
+            const journal = bot.cortex.journal.read().join('\n');
+            assert(journal.includes('no anti-dragon shield and no way to get one') && journal.includes(`${HUMAN} does not know that yet`), journal);
+            assert(!bot.legs.isTravelling, 'goes for a shield it can not get');
+        }
+    },
+    {
+        name: 'party: keeps count of what they got together',
+        run: amongMonsters(async lab => {
+            respond(lab, [[/come with me/, teamUp]]);
+            const human = await spawnHuman(lab, { at: [3259, 3270], worn: IRON });
+            const bot = await spawnFriend(lab, { name: 'Lootin Lou', at: [3258, 3271], worn: IRON });
+            await gather(lab, human, bot);
+            order(human, 'train', () => train(human, ['cow', 'cow2', 'cow3']));
+            const loot = () => bot.memory.haul.left(id => bot.pack.owned(id));
+            // there is always another cow, and that should not keep it from picking up what the last one left
+            await lab.expect('something to share', () => bot.pack.count(objId('cow_hide')) >= 3, 900);
+            assert(
+                loot().every(({ id, count }) => bot.pack.owned(id) >= count),
+                JSON.stringify(loot())
+            );
+        })
+    },
+    {
         name: 'party: a human comes along with a bot',
         run: async lab => {
             const read = respond(lab, [[/can i come/, () => [call('team_up', { player: HUMAN, leader: 'you' }), call('go', { to: 'Varrock' })]]]);
@@ -714,8 +872,8 @@ const scenarios: Scenario[] = [
             await lab.expect('the end of the team', () => bot.party.members.size === 0, 400);
             assert(bot.memory.affinity(HUMAN) > before && bot.memory.recall(HUMAN)?.notes.includes('you teamed up with them before'), JSON.stringify(bot.memory.recall(HUMAN)));
             assert(
-                bot.memory.recentEvents().some(event => event.startsWith(`went around with ${HUMAN} for`)),
-                bot.memory.recentEvents().join('\n')
+                bot.memory.recentEvents().some(({ text }) => text.startsWith(`went around with ${HUMAN} for`)),
+                JSON.stringify(bot.memory.recentEvents())
             );
         }
     },
@@ -735,6 +893,88 @@ const scenarios: Scenario[] = [
             // it walks out of sight first
             await lab.expect('the bot to log out', () => bot.player.slot === -1, 400);
             assert.equal(World.getPlayerByUsername('mithblade9'), undefined);
+        }
+    },
+    {
+        name: 'party: whoever leads the way comes back after something else, and does not forget about the others',
+        run: async lab => {
+            const human = await spawnHuman(lab, { at: [3222, 3218] });
+            const bot = await spawnFriend(lab, { at: [3223, 3219] });
+            respond(lab, [[/can i come/, () => [call('team_up', { player: HUMAN, leader: 'you' })]]]);
+            human.mouth.say('mithblade can i come');
+            await lab.expect('a team', () => bot.party.isMember(human.player), 80);
+            bot.mind.interrupt({
+                name: 'an errand',
+                priority: Priority.TRADE,
+                *flow() {
+                    bot.player.teleJump(3253, 3420, 0);
+                    // longer than anybody waits for somebody who is lost
+                    yield* rest(700);
+                }
+            });
+            await lab.expect('it to be done', () => bot.eyes.distanceTo(human.player) > 100, 10);
+            await lab.run(705);
+            assert(bot.party.isMember(human.player), 'left without them');
+            // they do not stand still either
+            const { x, z } = human.player;
+            order(human, 'stroll', function* () {
+                for (let there = true; ; there = !there) {
+                    yield* human.legs.goTo({ x, z: there ? z + 25 : z, level: 0 }, { radius: 2 });
+                    yield* rest(10);
+                }
+            });
+            await lab.expect('the bot to come back', () => apart(bot, human) <= 8, 500);
+        }
+    },
+    {
+        name: 'party: hands over a share in between two fights',
+        run: amongMonsters(async lab => {
+            respond(lab, [
+                [/share of the loot|answer to the trade request/, () => [call('trade', { player: HUMAN, give: 'share' }), say('sure here u go')]],
+                [/come with me/, teamUp]
+            ]);
+            const human = await spawnHuman(lab, { at: [3259, 3270], worn: IRON });
+            const bot = await spawnFriend(lab, { name: 'Honest Hal', at: [3258, 3271], worn: IRON, inv: ['coins:5000'] });
+            await gather(lab, human, bot);
+            bot.party.gained(objId('coins'), 5000);
+            order(human, 'train', () => train(human, ['cow', 'cow2', 'cow3']));
+            await lab.expect('the bot to fight', () => opponentOf(bot.player) !== null, 100);
+            human.mouth.say('please trade me for my share of the loot');
+            await lab.expect('the bot to agree', () => bot.mouth.recent.includes('sure here u go'), 60);
+            const outcome: { result?: string } = {};
+            human.mind.cancel('train');
+            order(human, 'trading', function* () {
+                // a cow can get in between
+                while (outcome.result !== 'done') {
+                    outcome.result = yield* trade(human, bot.player, { give: [], fair: theirs => theirs.length > 0, patience: 100 });
+                }
+            });
+            await lab.expect('the share to change hands', () => outcome.result === 'done', 300);
+            assert(human.pack.count(objId('coins')) >= 2400, `got ${human.pack.count(objId('coins'))} coins`);
+        })
+    },
+    {
+        name: 'party: loot that was lost in between two deaths is gone for everybody',
+        run: async lab => {
+            const bot = await spawnFriend(lab, { name: 'Clumsy Clive', at: [3258, 3300], worn: RUNE, stats: KNIGHT, inv: ['coins:40000'], persona: { greedy: 1 } });
+            bot.memory.haul.add(objId('coins'), 40000, ['grandpa_axe']);
+            const isUp = () => hitpoints(bot.player) > 0 && bot.player.z < 3240;
+            kill(bot);
+            await lab.expect('the bot to go back for its things', () => isUp() && bot.legs.isTravelling, 60);
+            assert.equal(bot.memory.haul.dueTo('grandpa_axe'), 20000, 'gave up on it too soon');
+            kill(bot);
+            await lab.expect('it to be over', () => bot.memory.haul.dueTo('grandpa_axe') === 0, 60);
+        }
+    },
+    {
+        name: 'party: knows what dragons are worth',
+        run: async () => {
+            const { QUARRIES } = await import('#/bots/lore/monsters.js');
+            const { worth } = await import('#/bots/lore/prices.js');
+            for (const { name, keep = [], gold } of QUARRIES.filter(quarry => quarry.keep?.includes('dragon_bones'))) {
+                const drops = keep.reduce((total, item) => total + worth(objId(item)), 0);
+                assert(drops > gold * 0.8 && drops < gold * 1.2, `${name}: ${drops} instead of ${gold}`);
+            }
         }
     }
 ];

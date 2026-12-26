@@ -596,7 +596,7 @@ function* flee(bot: Bot, foe: Player): Flow<void> {
     const safe = yield* bot.mind.shielded(Priority.DANGER, leaveWilderness(bot));
     if (safe && !isDown(player)) {
         cortex.journal.add(`you got away from ${name}`);
-        cortex.ponder(`You just ran out of the wilderness to get away from ${name}, and made it.`, isHuman(foe) ? Urgency.HUMAN : Urgency.BANTER, 2);
+        cortex.ponder(`You just ran out of the wilderness to get away from ${name}, and made it.`, isHuman(foe) ? Urgency.HUMAN : Urgency.BANTER, { delay: 2 });
         yield* patchUp(bot);
     }
 }
@@ -646,7 +646,10 @@ function* plunder(bot: Bot, victim: Player, grave: { x: number; z: number; level
             yield* rest(2);
             continue;
         }
-        if (!(yield* take(bot, best))) {
+        const { type, count } = best;
+        if (yield* take(bot, best)) {
+            bot.party.gained(type, count);
+        } else {
             refused.add(best);
         }
     }

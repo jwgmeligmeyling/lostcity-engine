@@ -21,7 +21,7 @@ const advanced = [
         ['bots.llm.callsPerMinute', 'number', 'Thoughts per minute', 'For all of them together. People who talk to them go first.'],
         ['bots.llm.concurrency', 'number', 'Thoughts at the same time', '0 chooses for you: one at a time for a model on your own computer, four for a service.'],
         ['bots.llm.dailyTokens', 'number', 'Tokens per day', 'They stop talking when these are used up. 0 means no limit.'],
-        ['bots.llm.extra', 'text', 'Extra request parameters', 'Json that is sent along with every request, such as {"reasoning_effort": "low"}.'],
+        ['bots.llm.extra', 'text', 'Extra request parameters', 'Json that is sent along with every request, such as {"reasoning_effort": "low"}, or {"think": false} for Ollama.'],
         ['bots.dataDir', 'text', 'Folder with their accounts', 'Delete it to start over with new players.']
     ]],
     ['Network', [

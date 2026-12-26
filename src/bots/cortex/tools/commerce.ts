@@ -9,13 +9,14 @@ import Lexicon, { Goods } from '#/bots/lore/lexicon.js';
 import { valueOf, writePrice } from '#/bots/lore/prices.js';
 import { rest, until } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
-import { allowance, carries, carriedOf, dealingWith, fetchGoods, objection, ownedOf, propose } from '#/bots/skills/deals.js';
+import { allowance, carries, carriedOf, dealingWith, describeDebt, fetchGoods, objection, ownedOf, propose, shareOf } from '#/bots/skills/deals.js';
 import { wear } from '#/bots/skills/gear.js';
 import { stallOf } from '#/bots/skills/market.js';
 import { nearestBank } from '#/bots/skills/bank.js';
 import { noteOf, plainOf } from '#/bots/skills/trade.js';
 import ObjType from '#/cache/config/ObjType.js';
 import WordEnc from '#/cache/wordenc/WordEnc.js';
+import type Player from '#/engine/entity/Player.js';
 import World from '#/engine/World.js';
 
 /** Which of our things somebody means: a potion with any number of doses in it will do. */
@@ -24,8 +25,18 @@ function mine(bot: Bot, id: number, count: number): number {
     return kin.find(other => ownedOf(bot, other) >= count) ?? kin.find(other => ownedOf(bot, other) > 0) ?? plainOf(id);
 }
 
+/** Somebody near us, or somebody we go to when they are not: those we are in a team with or owe something. */
+function findPartner(bot: Bot, name: string): Player | null {
+    const partner = findPlayer(bot, name, true);
+    return partner && (bot.eyes.sees(partner) || bot.party.isMember(partner) || bot.memory.haul.dueTo(partner.username) >= 1) ? partner : null;
+}
+
 /** What we would hand over, or why that is not possible. */
-function toGive(bot: Bot, words: string): Goods[] | string {
+function toGive(bot: Bot, partner: Player, words: string): Goods[] | string {
+    if (/\b(share|loot)\b/i.test(words)) {
+        const share = shareOf(bot, partner.username);
+        return share.length > 0 ? share : (describeDebt(bot, partner.username) ?? `there is nothing to share: you have no loot from fights together with ${partner.displayName}, or they had their part already`);
+    }
     const { goods, unknown } = Lexicon.readGoods(words);
     if (unknown) {
         return `you do not know what "${unknown}" is. Write what you give like "100 lobster" or "20k"`;
@@ -58,13 +69,13 @@ const trade: Tool = {
     parameters: parameters(
         {
             player: text('Name of the player.'),
-            give: text('What you give in total, for example "100 lobster", "20k" or "rune scimitar and 5k". Leave out to receive a present, or to see what they put up.'),
+            give: text('What you give in total, for example "100 lobster", "20k" or "rune scimitar and 5k". Write "share" for their fair share of the loot that you got together. Leave out to receive a present, or to see what they put up.'),
             want: text('What you want for it in total, for example "15k". Leave out when it is a present.')
         },
         'player'
     ),
     run(bot, input) {
-        const partner = findPlayer(bot, input.text('player'));
+        const partner = findPartner(bot, input.text('player'));
         if (!partner) {
             return didNot(`you do not see anybody called ${input.text('player') || 'that'} around here`);
         }
@@ -73,7 +84,7 @@ const trade: Tool = {
         if (current && current !== partner.username) {
             return didNot(`you are still trading with ${World.getPlayerByUsername(current)?.displayName ?? current}. Finish that first, or use stop`);
         }
-        const give = toGive(bot, input.text('give'));
+        const give = toGive(bot, partner, input.text('give'));
         if (typeof give === 'string') {
             return didNot(`${give}, so there was no trade with ${name}`);
         }

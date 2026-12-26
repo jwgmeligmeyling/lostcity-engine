@@ -305,7 +305,7 @@ function* standAround(bot: Bot, session: Session, stall: Stall, market: Spot): F
                 cortex.ponder(ideaFor(bot, stall), Urgency.CHOICE);
             } else if (stall.advert && now >= nextShout) {
                 const { text, colour, effect } = stall.advert;
-                mouth.say(text, { colour, effect, ttl: 10 });
+                mouth.say(text, { colour, effect, ttl: 10, isAdvert: true });
                 nextShout = now + bot.between(11, 20) + Math.min(20, 3 * stallsAt(stall.place));
                 if (++shouted >= REPEATS) {
                     stall.advert = null;

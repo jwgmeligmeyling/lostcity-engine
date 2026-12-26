@@ -168,7 +168,7 @@ function* carryOut(bot: Bot, arrangement: Duel): Flow<void> {
         memory.note(name, `${result === 'won' ? 'you beat them' : 'they beat you'} in a duel`);
         memory.record(text.replace(/^you /, ''));
     }
-    cortex.ponder(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`, isHuman(opponent) ? Urgency.HUMAN : Urgency.BANTER, 1);
+    cortex.ponder(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`, isHuman(opponent) ? Urgency.HUMAN : Urgency.BANTER, { delay: 1, about: opponent.displayName });
 }
 
 // ---- the duel itself
@@ -253,7 +253,7 @@ function* agree(bot: Bot, opponent: Player, terms: Terms, record: Notes): Flow<D
     const think = (what: string, text: string) => {
         if (!record.considered.has(what)) {
             record.considered.add(what);
-            bot.cortex.ponder(`${text} (To change your stake, call duel again; the screen stays open. To call it off, use stop.)`, isHuman(opponent) ? Urgency.HUMAN : Urgency.BANTER);
+            bot.cortex.ponder(`${text} (To change your stake, call duel again; the screen stays open. To call it off, use stop.)`, isHuman(opponent) ? Urgency.HUMAN : Urgency.BANTER, { about: opponent.displayName });
         }
     };
     const canThink = isHuman(opponent) && (World.bots?.tank.isAvailable ?? false);

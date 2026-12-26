@@ -1,19 +1,22 @@
 import { BANKS } from '#/bots/atlas/banks.js';
 import { SPOTS } from '#/bots/atlas/spots.js';
 import type Bot from '#/bots/Bot.js';
-import { ago } from '#/bots/cortex/Journal.js';
+import { ago, clock, TICK } from '#/bots/clock.js';
 import { distance } from '#/bots/body/Eyes.js';
-import { npcName } from '#/bots/ids.js';
+import { npcName, varpId } from '#/bots/ids.js';
+import Lexicon from '#/bots/lore/lexicon.js';
 import { worth, writePrice } from '#/bots/lore/prices.js';
 import { TOWNS } from '#/bots/nav/places.js';
+import { describeDebt, ownedOf, shareOf } from '#/bots/skills/deals.js';
 import { describeTable } from '#/bots/skills/trade.js';
 import InvType from '#/cache/config/InvType.js';
 import ObjType from '#/cache/config/ObjType.js';
 import Npc from '#/engine/entity/Npc.js';
-import Player from '#/engine/entity/Player.js';
+import Player, { getExpByLevel } from '#/engine/entity/Player.js';
 import { PlayerStat, PlayerStatEnabled, PlayerStatNameMap } from '#/engine/entity/PlayerStat.js';
 import type { Inventory } from '#/engine/Inventory.js';
 import World from '#/engine/World.js';
+import { toSafeName } from '#/util/JString.js';
 
 /** Name of the best known place near somewhere. */
 export function placeName(at: { x: number; z: number }): string {
@@ -97,16 +100,72 @@ function describeSkills(player: Player): string {
     return skills.join(', ') || 'all level 1';
 }
 
+/** What people like to know about their account: how far it is to the next level, and the total. */
+function describeProgress(bot: Bot): string {
+    const { player, life } = bot;
+    const total = player.baseLevels.reduce((sum, base, stat) => sum + (PlayerStatEnabled[stat] ? base : 0), 0);
+    const parts = [`Total level ${total}, ${player.getVar(varpId('qp'))} quest points.`];
+    const skill = life.activity?.skill;
+    if (skill !== undefined && player.baseLevels[skill] < 99) {
+        const missing = Math.ceil((getExpByLevel(player.baseLevels[skill] + 1) - player.stats[skill]) / 10);
+        parts.push(`${missing} xp to go to level ${player.baseLevels[skill] + 1} ${PlayerStatNameMap.get(skill)?.toLowerCase()}.`);
+    }
+    return parts.join(' ');
+}
+
+/** Things that were said or happened a while ago, under a line that says when. */
+function writeHistory(entries: readonly { at: number; text: string }[]): string[] {
+    const lines: string[] = [];
+    let when = '';
+    for (const { at, text } of entries) {
+        if (ago(at) !== when) {
+            when = ago(at);
+            lines.push(`${when.charAt(0).toUpperCase()}${when.slice(1)}:`);
+        }
+        lines.push(`- ${text}`);
+    }
+    return lines;
+}
+
+/** Everything we know about somebody that can not be seen from here, and what we said to each other before what just happened. */
+function describeBond(bot: Bot, name: string, before: number): string[] {
+    const { memory, eyes } = bot;
+    const known = memory.recall(name);
+    if (!known) {
+        return [];
+    }
+    const lines: string[] = [];
+    const username = toSafeName(name);
+    if (known.notes.length > 0 && !eyes.player(name)) {
+        lines.push(`You remember: ${known.notes.join('; ')}.`);
+    }
+    const share = shareOf(bot, username);
+    const debt = share.length === 0 && describeDebt(bot, username);
+    if (share.length > 0) {
+        const loot = memory.haul.left(id => ownedOf(bot, id));
+        lines.push(
+            `${loot.length > 0 ? `Loot that you picked up with others and did not divide yet: ${Lexicon.writeGoods(loot)}` : 'You used or sold the loot that you got together'}. A fair share for ${known.name} is ${Lexicon.writeGoods(share)}: to hand that over, call trade and give "share".`
+        );
+    } else if (debt) {
+        lines.push(`${debt.charAt(0).toUpperCase()}${debt.slice(1)}.`);
+    }
+    const said = memory.conversation(name, 16, before);
+    if (said.length > 0) {
+        lines.push('What you said to each other before, oldest first.', ...writeHistory(said.map(({ at, mine, text, whispered }) => ({ at, text: `${mine ? 'you' : known.name}${whispered ? ', in private' : ''}: ${text}` }))));
+    }
+    return lines.length > 0 ? ['', `# You and ${known.name}`, ...lines] : [];
+}
+
 /**
  * Everything a bot is aware of at this moment, for the language model to read. What it could go and do is a long list,
  * so that is only there when there is something to decide.
  */
-export function describeSituation(bot: Bot, reason: string, isDeciding: boolean): string {
-    const { player, pack, eyes, life, party, mouth, cortex } = bot;
+export function describeSituation(bot: Bot, reason: string, { isDeciding = false, about = null }: { isDeciding?: boolean; about?: string | null } = {}): string {
+    const { player, pack, eyes, life, party, mouth, cortex, memory } = bot;
     const lines: string[] = [];
 
     lines.push('# You');
-    lines.push(`You are ${bot.loggedInAt === -1 ? '' : `${whereabouts(player)}, `}${party.doing ?? life.doing}${life.activity && !party.doing ? ` (started ${ago(World.currentTick - life.since)})` : ''}.`);
+    lines.push(`You are ${bot.loggedInAt === -1 ? '' : `${whereabouts(player)}, `}${party.doing ?? life.doing}${life.activity && !party.doing ? ` (started ${ago(clock.now() - (World.currentTick - life.since) * TICK)})` : ''}.`);
     if (bot.mind.focus && bot.mind.focus.name !== 'life' && bot.mind.focus.name !== 'company') {
         lines.push(`Right now you are interrupted by something else: ${bot.mind.focus.name}.`);
     }
@@ -114,15 +173,17 @@ export function describeSituation(bot: Bot, reason: string, isDeciding: boolean)
     if (table) {
         lines.push(table);
     }
-    lines.push(`Combat level ${player.combatLevel}, ${player.levels[PlayerStat.HITPOINTS]} of ${player.baseLevels[PlayerStat.HITPOINTS]} hitpoints. Skills: ${describeSkills(player)}.`);
+    lines.push(`Combat level ${player.combatLevel}, ${player.levels[PlayerStat.HITPOINTS]} of ${player.baseLevels[PlayerStat.HITPOINTS]} hitpoints. Skills: ${describeSkills(player)}. ${describeProgress(bot)}`);
     lines.push(`Wearing: ${listItems(pack.worn)}. Carrying: ${listItems(pack.inventory)}. In the bank: ${listItems(pack.bank, 10)}.`);
     if (party.members.size > 0) {
         lines.push(`You are teamed up with ${[...party.members].map(name => World.getPlayerByUsername(name)?.displayName ?? name).join(', ')}. ${party.describe()}`);
     }
 
+    const somebody = about ?? party.human;
+    const interest = (other: Player) => (other.displayName === somebody ? 2 : Number(party.isMember(other)));
     const people = eyes
         .players()
-        .sort((a, b) => Number(party.isMember(b)) - Number(party.isMember(a)) || eyes.distanceTo(a) - eyes.distanceTo(b))
+        .sort((a, b) => interest(b) - interest(a) || eyes.distanceTo(a) - eyes.distanceTo(b))
         .slice(0, 8);
     lines.push('', '# Around you');
     lines.push(...(people.length > 0 ? people.map(other => describePlayer(bot, other)) : ['There is nobody else.']));
@@ -135,6 +196,15 @@ export function describeSituation(bot: Bot, reason: string, isDeciding: boolean)
         lines.push(`Characters of the game itself: ${[...monsters].map(([name, count]) => (count > 1 ? `${count}x ${name}` : name)).join(', ')}.`);
     }
 
+    // whatever is in the journal does not have to be told twice
+    const recently = cortex.journal.recent()[0]?.at ?? Infinity;
+    const events = memory.recentEvents(4, recently);
+    if (events.length > 0) {
+        lines.push('', '# Earlier', ...writeHistory(events.map(({ at, text }) => ({ at, text: `you ${text}` }))));
+    }
+    if (somebody) {
+        lines.push(...describeBond(bot, somebody, recently));
+    }
     const happened = cortex.journal.read();
     if (happened.length > 0) {
         lines.push('', '# What happened, oldest first', ...happened.map(entry => `- ${entry}`));

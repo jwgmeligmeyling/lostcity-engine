@@ -258,7 +258,7 @@ export default class Trouble {
             const losing = () => health(bot) < 0.45 && rations(bot) === 0 && sizeUp(bot, foe).ratio < 1.2 - bot.persona.bravery;
             if ((yield* fightPlayer(bot, foe, losing)) === 'won') {
                 cortex.journal.add(`you killed ${name}, who had attacked you`);
-                cortex.ponder(`You just killed ${name}, who had attacked you.`, Urgency.ALARM, 1);
+                cortex.ponder(`You just killed ${name}, who had attacked you.`, Urgency.ALARM, { delay: 1 });
                 yield* until(() => !eyes.sees(foe) || !isDown(foe), 10);
                 yield* loot(bot, { radius: 3 });
                 yield* patchUp(bot);

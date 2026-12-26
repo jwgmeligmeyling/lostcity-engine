@@ -146,6 +146,8 @@ const scenarios: Scenario[] = [
         async run(lab) {
             scoutAhead();
             const { manager } = lab;
+            // whoever is left of other scenarios was put together by hand
+            manager['accounts'].clear();
             const tiles = new Map<string, string>();
             const crowds = new Map<string, number>();
             const { costs } = await fill(lab, 200, bot => {
@@ -212,6 +214,26 @@ const scenarios: Scenario[] = [
             }
             await lab.expect('everybody to be back', () => manager.bots.every(bot => bot.loggedInAt !== -1) && manager.bots.length === personas.length, 10);
             await sendHome(lab);
+        }
+    },
+    {
+        name: 'population: nobody is sent home when more people than needed are leaving already',
+        async run(lab) {
+            const { manager } = lab;
+            await fill(lab, 20);
+            const [first, second, ...rest] = manager.bots;
+            for (const bot of rest) {
+                bot.bedtime = Infinity;
+            }
+            // the two of them take their time, and there is only one too many
+            for (const bot of [first, second]) {
+                bot.bedtime = lab.tick;
+                bot.life.stop = () => {};
+            }
+            manager.target = 19;
+            await lab.run(10);
+            const tired = rest.filter(bot => bot.bedtime !== Infinity);
+            check(tired.length === 0, `${tired.length} of ${rest.length} others were sent home as well`);
         }
     },
     {

@@ -1,6 +1,6 @@
-import World from '#/engine/World.js';
+import { ago, clock } from '#/bots/clock.js';
 
-interface Entry {
+export interface Entry {
     text: string;
     at: number;
     /** How often the same thing happened in a row. */
@@ -10,6 +10,7 @@ interface Entry {
 /** Short-term memory: what happened lately, in words. This is all the language model knows about the recent past. */
 export default class Journal {
     private static readonly CAPACITY: number = 30;
+    private static readonly MINUTE: number = 60_000;
 
     private entries: Entry[] = [];
 
@@ -17,40 +18,42 @@ export default class Journal {
     add(text: string): void {
         const last = this.entries[this.entries.length - 1];
         if (last?.text === text) {
-            last.at = World.currentTick;
+            last.at = clock.now();
             last.times++;
             return;
         }
-        this.entries.push({ text, at: World.currentTick, times: 1 });
+        this.entries.push({ text, at: clock.now(), times: 1 });
         if (this.entries.length > Journal.CAPACITY) {
             this.entries.shift();
         }
     }
 
     /** Whether exactly this happened only a moment ago. */
-    recalls(text: string, maxAge: number = 100): boolean {
-        return this.entries.some(entry => entry.text === text && World.currentTick - entry.at <= maxAge);
+    recalls(text: string, maxAge: number = Journal.MINUTE): boolean {
+        return this.entries.some(entry => entry.text === text && clock.now() - entry.at <= maxAge);
     }
 
     /** The last things that happened, oldest first. Forgets what is too long ago to matter. */
-    read(count: number = 16, maxAge: number = 1500): string[] {
-        const now = World.currentTick;
-        return this.entries
-            .filter(entry => now - entry.at <= maxAge)
-            .slice(-count)
-            .map(entry => `${ago(now - entry.at)}: ${entry.text}${entry.times > 1 ? ` (${entry.times} times)` : ''}`);
+    recent(count: number = 16, maxAge: number = 15 * Journal.MINUTE): readonly Entry[] {
+        const now = clock.now();
+        return this.entries.filter(entry => now - entry.at <= maxAge).slice(-count);
+    }
+
+    /** The same in words. */
+    read(count?: number, maxAge?: number): string[] {
+        return this.recent(count, maxAge).map(entry => `${ago(entry.at)}: ${entry.text}${entry.times > 1 ? ` (${entry.times} times)` : ''}`);
+    }
+
+    /** Goes on where another one ended. */
+    restore(entries: readonly Entry[]): void {
+        this.entries = entries.slice(-Journal.CAPACITY);
     }
 
     clear(): void {
         this.entries = [];
     }
-}
 
-/** A duration in ticks the way people put it. */
-export function ago(ticks: number): string {
-    const seconds = Math.round(ticks * 0.6);
-    if (seconds < 3) {
-        return 'just now';
+    toJSON(): Entry[] {
+        return this.entries;
     }
-    return seconds < 90 ? `${seconds} seconds ago` : `${Math.round(seconds / 60)} minutes ago`;
 }

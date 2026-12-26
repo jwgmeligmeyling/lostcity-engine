@@ -14,6 +14,7 @@ import { closeBank, openBank, withdraw } from '#/bots/skills/bank.js';
 import { attackers, health, isInCombat, take } from '#/bots/skills/fight.js';
 import { bestOutfit, dress, styleOf, wear } from '#/bots/skills/gear.js';
 import { goBuy, priceAt, shopSelling } from '#/bots/skills/shop.js';
+import { plainOf } from '#/bots/skills/trade.js';
 import NpcType from '#/cache/config/NpcType.js';
 import ObjType from '#/cache/config/ObjType.js';
 import Npc from '#/engine/entity/Npc.js';
@@ -45,6 +46,8 @@ interface Loss {
 /** Dying, and everything that comes after. */
 export default class Death {
     private readonly recent: number[] = [];
+    /** What we lost and did not get back yet. */
+    private loss: Loss | null = null;
 
     constructor(
         private readonly bot: Bot,
@@ -57,6 +60,8 @@ export default class Death {
         const { pack, mind, life } = bot;
         const now = World.currentTick;
         const { lastFoe } = this.trouble;
+        // that was that for the things we were on our way to
+        this.writeOff();
 
         const belongings: Map<number, number> = new Map();
         for (const inventory of [pack.inventory, pack.worn]) {
@@ -93,6 +98,7 @@ export default class Death {
         const { bot } = this;
         const { player } = bot;
         yield* until(() => player.levels[PlayerStat.HITPOINTS] > 0 && !player.delayed && (player.level !== loss.at.level || distance(player, loss.at) > 3), 30);
+        this.loss = loss;
         // stare at the screen for a moment
         yield* rest(bot.between(2, 5));
 
@@ -117,6 +123,18 @@ export default class Death {
         return missing;
     }
 
+    /** Whoever was in on the loot that we did not get back lost their share of it along with ours. */
+    private writeOff(): void {
+        if (this.loss) {
+            this.bot.memory.haul.writeOff([...this.missing(this.loss)].map(([id, count]) => [plainOf(id), count]));
+            this.loss = null;
+        }
+    }
+
+    reset(): void {
+        this.writeOff();
+    }
+
     private valueOf(items: Map<number, number>): number {
         return [...items].reduce((total, [id, count]) => total + worth(id, count), 0);
     }
@@ -134,6 +152,7 @@ export default class Death {
         yield* this.dressAgain(loss);
 
         const lost = this.valueOf(this.missing(loss));
+        this.writeOff();
         const recovered = lost <= before * 0.2;
         bot.trace('event', `back from the dead, lost ${lost} of ${before} coins worth of items`);
         if (before > 0) {

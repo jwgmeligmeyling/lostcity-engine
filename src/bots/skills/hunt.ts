@@ -20,6 +20,7 @@ import { calledAway, canBuy, getSupplies, travel } from '#/bots/skills/gather.js
 import { Aim, ammoLeft, autocast, chooseStyle, dress, fillQuiver, isAutocasting, Kit, kitFor, weakestAim } from '#/bots/skills/gear.js';
 import { journey } from '#/bots/skills/journey.js';
 import { eatUp, packFood } from '#/bots/skills/provisions.js';
+import { DRAGON_SHIELD } from '#/bots/skills/shield.js';
 import { shopSelling } from '#/bots/skills/shop.js';
 import { capacityOf } from '#/bots/skills/spots.js';
 import NpcType from '#/cache/config/NpcType.js';
@@ -42,8 +43,6 @@ export interface Hunt {
 }
 
 // ---- what to fight
-
-const DRAGON_SHIELD = 'antidragonbreathshield';
 
 /** The meanest of a kind that you will run into. */
 function meanest(quarry: Quarry): NpcType | null {
@@ -667,7 +666,7 @@ function* reap(bot: Bot, corpse: Npc, treats: ReadonlySet<string>, options: Hunt
             const text = `got ${gained > 1 ? `${gained} ` : ''}${objName(id).toLowerCase()} from a ${(NpcType.get(corpse.type).name ?? 'monster').toLowerCase()}`;
             cortex.journal.add(`you ${text}, worth about ${value} coins`);
             memory.record(text);
-            cortex.ponder(`You just ${text}. That is a nice one.`, Urgency.BANTER, 1);
+            cortex.ponder(`You just ${text}. That is a nice one.`, Urgency.BANTER, { delay: 1 });
         }
     }
     yield* fillQuiver(bot);

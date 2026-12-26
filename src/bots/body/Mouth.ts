@@ -1,4 +1,5 @@
 import type Bot from '#/bots/Bot.js';
+import type { Topic } from '#/bots/cortex/Cortex.js';
 import World from '#/engine/World.js';
 import Packet from '#/io/Packet.js';
 import ClientGameProt from '#/network/game/client/ClientGameProt.js';
@@ -18,6 +19,8 @@ interface Utterance {
     text: string;
     /** Name of the player to whisper to, or null to say it out loud. */
     to: string | null;
+    about: Topic | null;
+    isAdvert: boolean;
     notBefore: number;
     expires: number;
     colour: number;
@@ -30,6 +33,10 @@ export interface SpeechOptions {
     delay?: number;
     /** Whisper to this player instead of saying it out loud. */
     to?: string;
+    /** Who this is an answer to. Everybody can hear it, but it is meant for them. */
+    about?: Topic | null;
+    /** Shouted at everybody who passes by, not something to remember as part of a conversation. */
+    isAdvert?: boolean;
     /** Forget about it when it could not be said within this many ticks. */
     ttl?: number;
     colour?: string;
@@ -76,6 +83,8 @@ export default class Mouth {
             this.queue.push({
                 text: line,
                 to: options.to ?? null,
+                about: options.about ?? null,
+                isAdvert: options.isAdvert ?? false,
                 notBefore,
                 expires: notBefore + (options.ttl ?? 50),
                 colour: Math.max(0, COLOURS.indexOf(options.colour ?? '')),
@@ -133,7 +142,7 @@ export default class Mouth {
         if (utterance.to !== null) {
             const sent = ClientGameProtRepository.getHandler(ClientGameProt.MESSAGE_PRIVATE)?.handle(new MessagePrivate(toBase37(utterance.to), input), me) ?? false;
             if (sent) {
-                this.bot.cortex.spoke(utterance.text, utterance.to);
+                this.bot.cortex.spoke(utterance.text, utterance);
                 this.bot.trace('whisper', `(to ${utterance.to}) ${utterance.text}`);
             }
             return sent;
@@ -146,7 +155,7 @@ export default class Mouth {
             if (this.recent.length > 8) {
                 this.recent.shift();
             }
-            this.bot.cortex.spoke(utterance.text, null);
+            this.bot.cortex.spoke(utterance.text, utterance);
             this.bot.trace('say', utterance.text);
         }
         return said;

@@ -70,15 +70,18 @@ const SHORT: Record<string, string> = {
     kbd: 'king black dragon'
 };
 
-/** Finds out what somebody wants to fight, also when it is not one of the usual suspects. */
-export function findQuarry(wanted: string): Quarry | null {
+/**
+ * Finds out what somebody wants to fight, also when it is not one of the usual suspects. Has to be `strict` when it is
+ * not certain that this is about monsters at all, because "money" is not a way to spell monkey.
+ */
+export function findQuarry(wanted: string, strict: boolean = false): Quarry | null {
     const text = wanted.toLowerCase().trim();
     const known = [...QUARRIES, KING_BLACK_DRAGON];
     const usual = known.find(quarry => quarry.name === (SHORT[text] ?? text)) ?? findTarget(known, quarry => quarry.name, text);
     if (usual) {
         return usual;
     }
-    const other = Lexicon.findMonster(text);
+    const other = Lexicon.findMonster(text, strict);
     if (!other) {
         return null;
     }

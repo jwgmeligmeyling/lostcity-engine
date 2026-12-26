@@ -1,4 +1,4 @@
-import Model, { callsInText, MAX_OUTPUT_TOKENS, ModelError, Prompt, Thought, ToolCall } from '#/bots/llm/Model.js';
+import Model, { callsInText, CONTEXT, MAX_OUTPUT_TOKENS, ModelError, Prompt, Thought, ToolCall } from '#/bots/llm/Model.js';
 
 /** The parts of the chat completions protocol that we use. */
 interface Completion {
@@ -23,14 +23,14 @@ export interface OpenAIOptions {
 }
 
 /**
- * Anything that speaks the OpenAI chat completions protocol. That is most of the world: Ollama, LM Studio, llama.cpp
- * and vLLM at home, and OpenAI, OpenRouter, Gemini, Mistral, Groq and DeepSeek elsewhere.
+ * Anything that speaks the OpenAI chat completions protocol. That is most of the world: LM Studio, llama.cpp and vLLM
+ * at home, and OpenAI, OpenRouter, Gemini, Mistral, Groq and DeepSeek elsewhere.
  */
 export default class OpenAIModel implements Model {
     /** Newer OpenAI models only accept the new name of this parameter, most others only know the old one. */
     private limitName: 'max_tokens' | 'max_completion_tokens' = 'max_tokens';
 
-    constructor(private readonly options: OpenAIOptions) {}
+    constructor(protected readonly options: OpenAIOptions) {}
 
     get label(): string {
         return `${this.options.model} at ${new URL(this.options.baseUrl).host}`;
@@ -47,8 +47,7 @@ export default class OpenAIModel implements Model {
             response = await this.post(prompt, signal);
         }
         if (!response.ok) {
-            const fatal = [400, 401, 403, 404, 422].includes(response.status);
-            throw new ModelError(`${response.status}: ${explain(await response.text())}`, fatal, Number(response.headers.get('retry-after')) || 0);
+            throw await refusal(response);
         }
 
         const completion = (await response.json()) as Completion;
@@ -77,35 +76,45 @@ export default class OpenAIModel implements Model {
     }
 
     async alternatives(signal: AbortSignal): Promise<string[]> {
-        const response = await this.send('/models', { signal });
+        const response = await this.send(this.path('/models'), { signal });
         if (!response.ok) {
-            throw new ModelError(`${response.status}: ${explain(await response.text())}`, true);
+            throw await refusal(response);
         }
         const { data } = (await response.json()) as { data?: { id?: string }[] };
         return (data ?? []).flatMap(model => model.id ?? []);
     }
 
     private post(prompt: Prompt, signal: AbortSignal): Promise<Response> {
-        return this.send('/chat/completions', {
+        return this.send(this.path('/chat/completions'), {
             method: 'POST',
             signal,
             body: JSON.stringify({
-                model: this.options.model,
+                ...this.question(prompt),
                 [this.limitName]: MAX_OUTPUT_TOKENS,
-                messages: [
-                    { role: 'system', content: prompt.system },
-                    { role: 'user', content: `${prompt.character}\n\n${prompt.situation}` }
-                ],
-                tools: prompt.tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })),
                 ...this.options.extra
             })
         });
     }
 
-    private async send(path: string, request: RequestInit): Promise<Response> {
+    protected question({ system, character, situation, tools }: Prompt): Record<string, unknown> {
+        return {
+            model: this.options.model,
+            messages: [
+                { role: 'system', content: system },
+                { role: 'user', content: `${character}\n\n${situation}` }
+            ],
+            tools: tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } }))
+        };
+    }
+
+    private path(path: string): string {
+        return this.options.baseUrl.replace(/\/+$/, '') + path;
+    }
+
+    protected async send(url: string, request: RequestInit): Promise<Response> {
         const { baseUrl, apiKey } = this.options;
         try {
-            return await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
+            return await fetch(url, {
                 ...request,
                 headers: { 'content-type': 'application/json', ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) }
             });
@@ -131,11 +140,20 @@ function readArguments(value: string | Record<string, unknown> | undefined): Rec
     }
 }
 
+export async function refusal(response: Response): Promise<ModelError> {
+    // anything else may well be different the next time, like a limit
+    const fatal = [400, 401, 403, 404, 422].includes(response.status);
+    return new ModelError(`${response.status}: ${explain(await response.text())}`, fatal, Number(response.headers.get('retry-after')) || 0);
+}
+
 function explain(body: string): string {
+    let message = body.slice(0, 300);
     try {
         const { error } = JSON.parse(body) as Completion;
-        return (typeof error === 'string' ? error : error?.message) ?? body.slice(0, 300);
+        message = (typeof error === 'string' ? error : error?.message) ?? message;
     } catch {
-        return body.slice(0, 300);
+        // then it is not json
     }
+    const isTooLong = /context (size|length|window)/i.test(message);
+    return isTooLong ? `${message} (set the context length of the model to ${CONTEXT} or more in the program that runs it)` : message;
 }

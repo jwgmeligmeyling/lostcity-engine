@@ -1,10 +1,11 @@
 import type Bot from '#/bots/Bot.js';
 import { findPlayer } from '#/bots/cortex/people.js';
 import { whereabouts } from '#/bots/cortex/situation.js';
-import { did, didNot, Outcome, parameters, text, Tool } from '#/bots/cortex/Tool.js';
+import { did, didNot, learned, Outcome, parameters, text, Tool } from '#/bots/cortex/Tool.js';
 import { npcDebugName } from '#/bots/ids.js';
 import Lexicon from '#/bots/lore/lexicon.js';
 import { canBeFought, isClaimed, isDown, isMulti, isOccupied, nameOf, objection, opponentOf, threat } from '#/bots/party/assist.js';
+import { prospects, quarryIn } from '#/bots/party/plan.js';
 import type Npc from '#/engine/entity/Npc.js';
 import type Player from '#/engine/entity/Player.js';
 
@@ -12,7 +13,7 @@ import type Player from '#/engine/entity/Player.js';
 const NOT_AROUND = (name: string) => didNot(`you do not see anybody called "${name}" and they did not contact you. If you know them, whisper to them to ask if they want company`);
 
 /** Goes along with somebody, who can be far away if they told us where they are. */
-function goAlongWith(bot: Bot, other: Player, options: { lead?: boolean; joins: boolean }): Outcome | null {
+function goAlongWith(bot: Bot, other: Player, options: { lead?: boolean; joins: boolean; plan?: string }): Outcome | null {
     if (!options.lead && !bot.eyes.sees(other) && !bot.legs.canReach(other)) {
         return didNot(`${other.displayName} is ${whereabouts(other)} and you can not get there`);
     }
@@ -24,7 +25,14 @@ const teamUp: Tool = {
     name: 'team_up',
     description:
         'Do things together with another player from now on: go where they go, fight what they fight, work next to them, share food. All of that goes by itself, until one of you leaves. Use it when somebody asked you to come along, follow or help them and you feel like it, or when they agreed to come with you.',
-    parameters: parameters({ player: text('Name of the player.'), leader: text('Who decides where to go: "them" when you go along with them, "you" when they come along with you. Leave out for "them".', ['them', 'you']) }, 'player'),
+    parameters: parameters(
+        {
+            player: text('Name of the player.'),
+            plan: text('What you are going to do together, if you agreed on that, for example "hunt blue dragons". You bring what that takes.'),
+            leader: text('Who decides where to go: "them" when you go along with them, "you" when they come along with you. Leave out for "them".', ['them', 'you'])
+        },
+        'player'
+    ),
     run(bot, input) {
         const other = findPlayer(bot, input.text('player'), true);
         // whoever is not here has to ask for it themselves, or we would lead anybody to anybody
@@ -33,14 +41,22 @@ const teamUp: Tool = {
         }
         const lead = input.text('leader') === 'you';
         const known = bot.party.isMember(other);
-        const problem = goAlongWith(bot, other, { lead, joins: true });
+        // "to hunt dragons" is how it reads best
+        const plan = input
+            .text('plan')
+            .replace(/^to /i, '')
+            .replace(/[.!]+$/, '');
+        const quarry = plan ? quarryIn(plan) : null;
+        // looked at first, because we are on our way after this
+        const concerns = quarry && prospects(bot, quarry);
+        const problem = goAlongWith(bot, other, { lead, joins: true, plan });
         if (problem) {
             return problem;
         }
-        if (!bot.party.isFollowing) {
-            return did(`you ${known ? 'are' : 'became'} a team with ${other.displayName}, who comes along with you`);
-        }
-        return did(`you ${known ? 'are' : 'became'} a team with ${other.displayName} and go along with them${bot.eyes.sees(other) ? '' : `, they are ${whereabouts(other)} now`}`);
+        const name = other.displayName;
+        const deal = bot.party.isFollowing ? `and go along with them${bot.eyes.sees(other) ? '' : `, they are ${whereabouts(other)} now`}` : 'who comes along with you';
+        const outcome = `you ${known ? 'are' : 'became'} a team with ${name}${bot.party.isFollowing ? ' ' : ', '}${deal}${plan ? `. The plan: ${plan}` : ''}`;
+        return concerns ? learned(`${outcome}. ${concerns}. ${name} does not know that yet`) : did(outcome);
     }
 };
 

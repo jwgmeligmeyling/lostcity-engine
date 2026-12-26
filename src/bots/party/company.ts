@@ -5,7 +5,7 @@ import { distance, optionNumber, Place } from '#/bots/body/Eyes.js';
 import { PlayerOption } from '#/bots/body/Hands.js';
 import { npcDebugName, npcName } from '#/bots/ids.js';
 import { foods } from '#/bots/Lore.js';
-import { canWear, categoryName, Slot } from '#/bots/lore/equipment.js';
+import { canWear, categoryName, CombatStyle, Slot } from '#/bots/lore/equipment.js';
 import { asLongAs, Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { closeBank, depositAll, nearestBank, openBank, withdraw } from '#/bots/skills/bank.js';
 import { rations } from '#/bots/skills/fight.js';
@@ -254,24 +254,35 @@ export function isUnarmed(bot: Bot): boolean {
 /** What we fight with, judging by what is in our hands or otherwise by who we are. */
 const usualStyle = (bot: Bot) => (bot.pack.wornAt(Slot.WEAPON) || bot.persona.archetype !== 'ranger' ? styleOf(bot) : 'ranged');
 
-/** Empties our pockets at a bank, puts on the best we have and takes food along. */
-export function* stockUp(bot: Bot, bank: Bank | null = nearestBank(bot)): Flow<boolean> {
+/** The same, or the next best thing when what we `must` wear leaves no hand for that: nobody holds a shield and a bow. */
+function styleWith(bot: Bot, from: 'everything' | 'inventory', must: readonly string[]): CombatStyle {
+    const usual = usualStyle(bot);
+    const styles: CombatStyle[] = [usual, 'melee', 'magic', 'ranged'];
+    return (must.length > 0 && styles.find(style => bestOutfit(bot, style, from, must).has(Slot.WEAPON))) || usual;
+}
+
+/** Whether we own something to fight with that goes together with what we `must` wear. */
+export const hasWeaponFor = (bot: Bot, must: readonly string[]): boolean => bestOutfit(bot, styleWith(bot, 'everything', must), 'everything', must).has(Slot.WEAPON);
+
+/** Empties our pockets at a bank, puts on the best we have, and in any case what we `must`, and takes food along. */
+export function* stockUp(bot: Bot, bank: Bank | null = nearestBank(bot), must: readonly string[] = []): Flow<boolean> {
     if (!(yield* openBank(bot, bank))) {
         return false;
     }
     yield* rest(bot.between(1, 2));
-    const worthWearing = new Set([...bestOutfit(bot, usualStyle(bot)).values()].map(type => type.id));
+    const style = styleWith(bot, 'everything', must);
+    const worthWearing = new Set([...bestOutfit(bot, style, 'everything', must).values()].map(type => type.id));
     yield* depositAll(bot, id => isUseful(id) || worthWearing.has(id));
     yield* takeFood(bot);
     // dressing up closes the bank, so that comes last
-    yield* dress(bot, usualStyle(bot));
+    yield* dress(bot, style, must);
     yield* closeBank(bot);
     return true;
 }
 
-/** Puts on what we carry, for somebody who was busy with something peaceful. */
-export function* armUp(bot: Bot): Flow<void> {
-    yield* dress(bot, usualStyle(bot));
+/** Puts on what we carry, for somebody who was busy with something peaceful. See {@link stockUp}. */
+export function* armUp(bot: Bot, must: readonly string[] = []): Flow<void> {
+    yield* dress(bot, styleWith(bot, 'inventory', must), must);
 }
 
 // ---- sharing

@@ -1,15 +1,18 @@
 import type Bot from '#/bots/Bot.js';
 import { Urgency } from '#/bots/cortex/Cortex.js';
 import { isHuman } from '#/bots/cortex/people.js';
+import { objId } from '#/bots/ids.js';
 import Lexicon, { Goods } from '#/bots/lore/lexicon.js';
 import { roundPrice, valueOf, writePrice } from '#/bots/lore/prices.js';
-import { Flow, rest } from '#/bots/nervous/Flow.js';
+import { Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
+import { pursuers } from '#/bots/party/assist.js';
 import { closeBank, deposit, openBank, withdraw } from '#/bots/skills/bank.js';
 import { undress } from '#/bots/skills/gear.js';
 import { Deal, hasAccepted, noteOf, offerOf, plainOf, Stack, tally, trade, tradePartner, TradeResult } from '#/bots/skills/trade.js';
 import ObjType from '#/cache/config/ObjType.js';
 import type Player from '#/engine/entity/Player.js';
+import World from '#/engine/World.js';
 
 /** What two people have agreed on, or hope to. */
 export interface Terms {
@@ -57,7 +60,20 @@ export function propose(bot: Bot, partner: Player, terms: Terms): void {
     }
     const next: Session = { name: `trading with ${partner.displayName}`, partner: partner.username, terms, theirs: [], considered: new Set() };
     sessions.set(bot, next);
-    bot.mind.interrupt({ name: next.name, priority: Priority.TRADE, flow: () => dealing(bot, partner, next) });
+    bot.mind.interrupt({
+        name: next.name,
+        priority: Priority.TRADE,
+        // a fight or a trip to the bank goes first
+        ttl: 1000,
+        onExpire: () => callOff(bot, partner, `you did not get around to trading with ${partner.displayName}`),
+        flow: () => dealing(bot, partner, next)
+    });
+}
+
+/** Something came in between. They are waiting for us, so we should say something about it. */
+function callOff({ cortex }: Bot, partner: Player, why: string): void {
+    cortex.journal.add(why);
+    cortex.ponder(`${why.charAt(0).toUpperCase()}${why.slice(1)}.`, isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER, { about: partner.displayName });
 }
 
 /**
@@ -100,7 +116,35 @@ export function allowance(bot: Bot, other: Player | null): number {
     if (other && isClose(bot, other)) {
         limit = Math.max(5000, total * (bot.memory.isFriend(other.displayName) ? 0.5 : 0.05));
     }
-    return limit - bot.memory.given(other?.username ?? '');
+    // they can always have what is theirs, however much they got before
+    return Math.max(0, limit - bot.memory.given(other?.username ?? '')) + (other ? bot.memory.haul.dueTo(other.username) : 0);
+}
+
+/** What to hand over when somebody asks for their share of what we got together. */
+export function shareOf(bot: Bot, username: string): Goods[] {
+    const { haul } = bot.memory;
+    const coins = objId('coins');
+    const share = haul.shareOf(username, id => ownedOf(bot, id));
+    const change = share.at(-1);
+    if (share.length < 2 || change?.id !== coins || change.count <= bot.pack.count(coins) || change.count > haul.dueTo(username) / 10) {
+        return share;
+    }
+    // nobody goes to the bank for the last few coins
+    return [...share.slice(0, -1), { ...change, count: bot.pack.count(coins) }].filter(({ count }) => count > 0);
+}
+
+/** Why there is nothing to hand over to somebody who does have something coming, written to the bot. Null when they had everything. */
+export function describeDebt(bot: Bot, username: string): string | null {
+    const { haul } = bot.memory;
+    const due = haul.dueTo(username);
+    if (due < 1) {
+        return null;
+    }
+    const loot = haul.left(id => ownedOf(bot, id));
+    const debt = `you still owe them about ${writePrice(roundPrice(due))} for what you got together`;
+    return loot.length > 0
+        ? `${debt}, but ${Lexicon.writeGoods(loot)} can not be divided and you do not have the coins to make up for it. Sell it first, or give it to them and ask the difference in coins`
+        : `${debt}, but you have neither that nor the coins anymore`;
 }
 
 /** Why a deal is a bad idea, written to the bot, or null when it is fine. */
@@ -113,7 +157,8 @@ export function objection(bot: Bot, partner: Player, { give, want }: Terms): str
     if (gives <= gets || (want.length > 0 && gets >= gives / 2) || gives - gets <= allowance(bot, partner)) {
         return null;
     }
-    const value = `${Lexicon.writeGoods(give)} is worth about ${writePrice(roundPrice(gives))}`;
+    const share = shareOf(bot, partner.username);
+    const value = `${Lexicon.writeGoods(give)} is worth about ${writePrice(roundPrice(gives))}${share.length > 0 ? ` and their fair share of the loot is ${Lexicon.writeGoods(share)}` : ''}`;
     if (want.length > 0) {
         return `that is a terrible deal: ${value} and you would get ${Lexicon.writeGoods(want)}, worth about ${writePrice(roundPrice(gets))}. Ask for something close to the going price, or say no`;
     }
@@ -234,7 +279,7 @@ function consider(bot: Bot, partner: Player, session: Session, theirs: Stack[], 
         const key = `${what} ${offer}`;
         if (!session.considered.has(key)) {
             session.considered.add(key);
-            bot.cortex.ponder(`${text} (To change what you give or want, call trade again; the window stays open. To call it off, use stop.)`, isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER);
+            bot.cortex.ponder(`${text} (To change what you give or want, call trade again; the window stays open. To call it off, use stop.)`, isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER, { about: name });
         }
     };
     const open = give.length === 0 && want.length === 0;
@@ -272,11 +317,8 @@ const MISHAPS: Record<Exclude<TradeResult, 'done'>, (name: string) => string> = 
 function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
     const { journal } = bot.cortex;
     const name = partner.displayName;
-    const urgency = isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER;
-    const giveUp = (why: string) => {
-        journal.add(why);
-        bot.cortex.ponder(`${why.charAt(0).toUpperCase()}${why.slice(1)}.`, urgency);
-    };
+    const giveUp = (why: string) => callOff(bot, partner, why);
+    const isDisturbed = () => [bot.player, partner].some(player => pursuers(bot, player).length > 0);
 
     let result: TradeResult = 'ignored';
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -311,6 +353,9 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
                 );
                 yield* closeBank(bot);
             }
+        } else if (result === 'declined' && isDisturbed()) {
+            // whoever gets hit is out of the window, whether they want to or not
+            yield* until(() => !isDisturbed(), 60);
         } else if (result !== 'short') {
             break;
         }
@@ -322,27 +367,39 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
 function conclude(bot: Bot, partner: Player, session: Session): void {
     const { memory, cortex } = bot;
     const name = partner.displayName;
-    const gave = Lexicon.writeGoods(session.terms.give);
+    const { give, want } = session.terms;
+    const gave = Lexicon.writeGoods(give);
     const got = Lexicon.writeGoods(session.theirs);
-    const profit = valueOf(session.theirs) - valueOf(session.terms.give);
+    const loss = valueOf(give) - valueOf(session.theirs);
+    const due = memory.haul.dueTo(partner.username);
     memory.meet(name);
+    // what they had coming is settled first, whatever they gave us of their own accord, and only the rest is a present
+    const isPresent = want.length === 0;
+    const settled = Math.min(due, isPresent ? valueOf(give) : Math.max(0, loss));
+    if (settled > 0) {
+        memory.haul.handOver(partner.username, give, settled);
+    }
+    if (loss > settled && (isPresent || loss > valueOf(give) / 2)) {
+        memory.give(partner.username, loss - settled);
+    }
 
     if (session.theirs.length === 0) {
-        memory.give(partner.username, -profit);
-        memory.note(name, `you gave them ${gave}`);
+        memory.note(name, settled >= 1 ? `you gave them ${gave} as their share of what you got together` : `you gave them ${gave}`);
         memory.feel(name, 0.05);
         cortex.journal.add(`you gave ${name} ${gave}`);
-    } else if (session.terms.give.length === 0) {
+    } else if (give.length === 0) {
         memory.note(name, `gave you ${got}`);
         memory.feel(name, 0.15);
         cortex.journal.add(`${name} gave you ${got}`);
     } else {
-        if (profit < 0 && -profit > valueOf(session.terms.give) / 2) {
-            memory.give(partner.username, -profit);
-        }
         memory.note(name, `traded your ${gave} for their ${got}`);
         memory.feel(name, 0.1);
         cortex.journal.add(`you traded with ${name}: you gave ${gave} and got ${got}`);
     }
-    cortex.ponder(`The trade with ${name} went through: you gave ${gave} and got ${got}.`, isHuman(partner) ? Urgency.OVERHEARD : Urgency.MUSING, 1);
+    cortex.ponder(`The trade with ${name} went through: you gave ${gave} and got ${got}.`, isHuman(partner) ? Urgency.OVERHEARD : Urgency.MUSING, { delay: 1, about: name });
+    if (isHuman(partner)) {
+        // after a power cut, either both of us know about this or nobody does
+        World.savePlayer(bot.player);
+        World.savePlayer(partner);
+    }
 }

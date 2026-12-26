@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import type Bot from '#/bots/Bot.js';
+import { clock } from '#/bots/clock.js';
 import { Input } from '#/bots/cortex/Tool.js';
 import { tools } from '#/bots/cortex/tools/index.js';
 import type { Prompt, ToolCall } from '#/bots/llm/Model.js';
@@ -315,12 +316,12 @@ const scenarios: Scenario[] = [
             await lab.expect('the bot to leave', () => !lab.manager.bots.includes(bot), 50);
             bot = await spawn(lab, setup);
             assert(!wouldGive(100_000), 'a friend who comes back the next day');
-            const { now } = Date;
-            Date.now = () => now() + 60 * 24 * 3600_000;
+            const { now } = clock;
+            clock.now = () => now() + 60 * 24 * 3600_000;
             try {
                 assert(wouldGive(450_000), 'a friend who comes back after two months');
             } finally {
-                Date.now = now;
+                clock.now = now;
             }
         }
     },
@@ -364,11 +365,10 @@ const scenarios: Scenario[] = [
             const outcome = sitDown(human, [{ id: objId('mithril_2h_sword'), count: 1 }], () => true);
             human.mouth.say('mithblade sellin r2h 35k');
             await lab.expect('the bot to walk away', () => outcome.result, 300);
-            await lab.run(3);
+            await lab.expect('the bot to say why', () => bot.mouth.recent.includes('thats mith lol'), 15);
             assert.notEqual(outcome.result, 'done');
             assert.equal(coinsOf(bot), 50000);
             assert.equal(total(human, 'mithril_2h_sword'), 1);
-            assert(bot.mouth.recent.includes('thats mith lol'));
             assert(seen.some(text => /offers mithril 2h sword \(worth about [\d.]+k\)/.test(text)));
             assert.equal(bot.hands.isOpen('trademain'), false);
         }

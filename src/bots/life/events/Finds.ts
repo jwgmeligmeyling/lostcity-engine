@@ -112,7 +112,8 @@ export default class Finds {
     private *fetch(obj: Obj, value: number): Flow<void> {
         const { bot } = this;
         const { pack, eyes, legs, cortex } = bot;
-        const name = itemName(obj.type, obj.count);
+        const { type, count } = obj;
+        const name = itemName(type, count);
         const rivals = claims.get(obj) ?? new Set();
         claims.set(obj, rivals.add(bot));
         this.refused.add(obj);
@@ -132,6 +133,8 @@ export default class Finds {
             }
             for (let attempt = 0; attempt < 3 && obj.isActive; attempt++) {
                 if (yield* take(bot, obj)) {
+                    // what we were too busy to pick up right after a fight is there for everybody a minute later
+                    bot.party.gained(type, count);
                     cortex.journal.add(`you saw ${name} on the ground and picked it up`);
                     bot.trace('event', `found ${name}`);
                     return;

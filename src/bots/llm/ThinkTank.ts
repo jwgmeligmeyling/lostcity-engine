@@ -13,8 +13,8 @@ export interface Request {
     expires: number;
     /** Called when it is our turn, so that the model sees the world as it is at that moment. Null when it is no longer needed. */
     prompt: () => Prompt | null;
-    /** Called with the answer, or with null when there is none. */
-    done: (thought: Thought | null) => void;
+    /** Called with the answer, or with null when there is none. That is a failure when the model had its turn and nothing came of it. */
+    done: (thought: Thought | null, isFailure?: boolean) => void;
 }
 
 interface Running {
@@ -236,7 +236,7 @@ export default class ThinkTank {
         }
         if (this.running.get(request.who) === running) {
             this.running.delete(request.who);
-            request.done(thought);
+            request.done(thought, thought === null);
         }
     }
 

@@ -71,6 +71,9 @@ export class ModelError extends Error {
 /** Longest answer we need: a few decisions and a line or two of chat, plus room for models that reason first. */
 export const MAX_OUTPUT_TOKENS = 2048;
 
+/** Tokens a model has to be able to handle at once: everything we tell it and its answer. */
+export const CONTEXT = 8192;
+
 /** Characters at the end of an answer in which we look for tool calls. Whatever comes before that is a model that thinks out loud or got stuck. */
 const LAST_WORDS = 4000;
 

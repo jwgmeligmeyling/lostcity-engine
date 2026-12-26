@@ -33,7 +33,7 @@ const say: Tool = {
             return bot.cortex.isExpected ? didNot(`you already said "${line}", so say something else or leave it at that`) : did();
         }
         const [colour, effect] = splitEffect(input.text('effect'));
-        const options = { colour, effect, headStart: bot.cortex.headStart };
+        const options = { colour, effect, headStart: bot.cortex.headStart, about: bot.cortex.subject };
         if (!input.text('to')) {
             bot.mouth.say(line, options);
             return did();

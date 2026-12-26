@@ -103,6 +103,7 @@ export default class Events implements Faculty {
     }
 
     reset(): void {
+        this.death.reset();
         this.trouble.reset();
         this.finds.reset();
         this.stuck.reset();

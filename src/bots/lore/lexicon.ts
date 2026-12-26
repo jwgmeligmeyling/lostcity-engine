@@ -514,9 +514,10 @@ class Lexicon {
         return rest.length === 0 ? match : null;
     }
 
-    findMonster(text: string): Named<string[]> | null {
+    /** Which monster somebody means, also when there is a typing mistake in it unless we have to be `strict`. */
+    findMonster(text: string, strict: boolean = false): Named<string[]> | null {
         const words = expand(split(text));
-        const match = this.monsters.find(words) ?? this.monsters.guess(words);
+        const match = this.monsters.find(words) ?? (strict ? null : this.monsters.guess(words));
         const before = match && match.start > 0 ? words[match.start - 1] : 'the';
         if (!match || (VAGUE.has(singular(match.words)) && !FILLER.has(before) && !/^\d+$/.test(before))) {
             return null;

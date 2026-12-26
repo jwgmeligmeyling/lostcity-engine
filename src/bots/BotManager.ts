@@ -5,7 +5,7 @@ import Bot from '#/bots/Bot.js';
 import BotClientSocket from '#/bots/BotClientSocket.js';
 import BotPlayer from '#/bots/BotPlayer.js';
 import { read, write } from '#/bots/files.js';
-import { anyHumanOnline } from '#/bots/cortex/people.js';
+import { anyHumanOnline, isHuman } from '#/bots/cortex/people.js';
 import { SYSTEM } from '#/bots/cortex/prompt.js';
 import { tools } from '#/bots/cortex/tools/index.js';
 import { createModel, seatsFor } from '#/bots/llm/createModel.js';
@@ -23,6 +23,7 @@ import { bell, chance, draw } from '#/bots/persona/dice.js';
 import { chooseFriends, describeBond } from '#/bots/persona/friendships.js';
 import { Archetype, Persona } from '#/bots/persona/Persona.js';
 import { scoutAhead, Scene } from '#/bots/persona/whereabouts.js';
+import Circle from '#/bots/social/Circle.js';
 import Memory, { MemoryData } from '#/bots/social/Memory.js';
 import Lexicon from '#/bots/lore/lexicon.js';
 import Switchboard from '#/bots/social/Switchboard.js';
@@ -36,7 +37,7 @@ import { printException, printInfo } from '#/util/Logger.js';
 
 interface Account {
     persona: Persona;
-    /** Epoch milliseconds before which this player has better things to do than play. */
+    /** Epoch milliseconds before which this player has better things to do than play. 0 for somebody who is online, or was when the world stopped. */
     awayUntil: number;
     /** Where they were when they left, and will be when they come back. */
     at?: Place;
@@ -51,7 +52,13 @@ export default class BotManager {
     private static readonly SESSION: [number, number] = [2000, 18000];
     /** Time between two sessions, in minutes. */
     private static readonly BREAK: [number, number] = [15, 150];
-    private static readonly SAVE_INTERVAL: number = 1000;
+    private static readonly SAVE_INTERVAL: number = 500;
+    /** Ticks between looking after what happened with humans, which people care about most. */
+    private static readonly KEEP_INTERVAL: number = 25;
+    /** How many players make sure to be there for a human who knows them, and for how many humans at the start of the world. */
+    private static readonly FRIENDS: number = 5;
+    /** Ticks after the world comes up in which everybody gets back in. */
+    private static readonly RUSH: number = 500;
     /** Milliseconds per tick that may be spent on letting people in. */
     private static readonly PATIENCE: number = 25;
     /** Accounts per player online. Enough to not see the same faces all the time, not too many to recognise some. */
@@ -62,15 +69,25 @@ export default class BotManager {
     private static readonly DOZES_OFF: number = 240_000;
 
     readonly switchboard: Switchboard;
+    /** Who knows the humans that play here. */
+    private readonly circle: Circle;
 
     private readonly accounts: Map<string, Account> = new Map();
     private readonly online: Map<string, Bot> = new Map();
     /** People who are about to log in for the first time, and what they are in the middle of. */
     private readonly openings: Map<Bot, Scene> = new Map();
+    /** Usernames of those who come online before anybody else, because a human who knows them is here or was here last, or because they were in the middle of something when the world stopped. */
+    private readonly expected: Set<string> = new Set();
+    /** Humans who are online, by username. */
+    private readonly visitors: Set<string> = new Set();
+    /** Those who have something to remember that should not get lost in a power cut. */
+    private readonly unsaved: Set<Bot> = new Set();
     private readonly dir: string;
     private rosterDirty: boolean = false;
     /** Whether there are people who are not in the roster on disk yet. */
     private hasNewcomers: boolean = false;
+    /** Those of whom nothing at all has been saved yet. Somebody may be talking with them already. */
+    private readonly newcomers: Set<string> = new Set();
 
     /** Where they get their thoughts from. */
     tank: ThinkTank = new ThinkTank(null);
@@ -83,6 +100,7 @@ export default class BotManager {
         this.target = options.count ?? Environment.bots.count;
         fs.mkdirSync(path.join(this.dir, 'accounts'), { recursive: true });
         this.switchboard = new Switchboard(path.join(this.dir, 'friends.json'), name => this.owns(name));
+        this.circle = new Circle(path.join(this.dir, 'circle.json'));
         this.loadRoster();
     }
 
@@ -94,7 +112,25 @@ export default class BotManager {
         Shops.init();
         void this.connect();
         World.bots = this;
+        for (const human of this.circle.recent(BotManager.FRIENDS)) {
+            if (this.target < 0 || this.expected.size < this.target) {
+                this.expect(human);
+            }
+        }
         if (this.target > 0) {
+            // then everybody else who was here when the world stopped, however that came about
+            for (const [username, { awayUntil }] of this.accounts) {
+                if (awayUntil === 0 && this.expected.size < this.target) {
+                    this.expected.add(username);
+                }
+            }
+            // there is no place for the others anymore, so they left
+            for (const [username, account] of this.accounts) {
+                if (account.awayUntil === 0 && !this.expected.has(username)) {
+                    account.awayUntil = Date.now();
+                    this.rosterDirty = true;
+                }
+            }
             scoutAhead();
             printInfo(`[Bots] ${this.target} players are on their way`);
         }
@@ -149,16 +185,20 @@ export default class BotManager {
         }
         this.tank.tick();
 
-        if (now % BotManager.SAVE_INTERVAL === 500) {
-            this.saveRoster();
+        if (now % BotManager.SAVE_INTERVAL === BotManager.SAVE_INTERVAL >> 1) {
             this.switchboard.save();
+        }
+        if (now % BotManager.KEEP_INTERVAL === 0) {
+            this.saveRoster();
+            this.lookOut();
+            this.keep();
         }
         for (const [username, bot] of this.online) {
             if (bot.player.slot === -1 && !World.newPlayers.has(bot.player)) {
                 // turned away at the door, for example because the previous session is still being saved
                 this.online.delete(username);
                 Crowd.leave(username);
-            } else if (bot.player.slot !== -1 && (now + bot.player.slot) % BotManager.SAVE_INTERVAL === 0) {
+            } else if (bot.loggedInAt !== -1 && (this.newcomers.delete(username) || (now + bot.player.slot) % BotManager.SAVE_INTERVAL === 0)) {
                 this.save(bot.player);
             }
         }
@@ -169,12 +209,17 @@ export default class BotManager {
         }
 
         const missing = this.target - this.online.size;
+        // for somebody who is here, a few more than there should be is fine
+        const spare = this.visitors.size > 0 ? BotManager.FRIENDS : 0;
+        if (this.expected.size > 0 && this.target > 0 && missing > -spare && chance(0.1) && this.reunite()) {
+            return;
+        }
         if (missing > Math.max(5, this.target * 0.1)) {
             this.fill(Math.min(missing, Math.ceil(this.target / 60)));
         } else if (missing > 0) {
             // people come one at a time, and a little faster when many have left
             if (chance(0.1 + missing * 0.1)) {
-                this.invite();
+                void (this.reunite() ?? this.invite());
             }
         } else if (missing < 0 && now % 5 === 0) {
             this.thinOut(-missing);
@@ -185,21 +230,28 @@ export default class BotManager {
     private fill(amount: number): void {
         const deadline = performance.now() + BotManager.PATIENCE;
         for (let i = 0; i < amount && performance.now() < deadline; i++) {
-            const bot = this.invite();
-            if (bot) {
+            const bot = this.reunite() ?? this.invite();
+            if (bot && !bot.party.hasHuman) {
                 // it is not everybody's first minute
                 bot.bedtime -= Math.floor(Math.random() * (bot.bedtime - World.currentTick - 500));
             }
         }
     }
 
-    /** Sends some people to bed. Those that nobody is looking at first, and those who play together with a human last. */
+    /** Sends some people to bed. Those that nobody is looking at first, then those that nobody knows, and those who play together with a human last. */
     private thinOut(surplus: number): void {
         const now = World.currentTick;
         const awake = this.bots.filter(bot => bot.bedtime > now && bot.loggedInAt !== -1);
         const leaving = this.online.size - awake.length;
-        const tired = awake.map(bot => ({ bot, seen: bot.party.hasHuman ? 2 : Crowd.inSight(bot.player) ? 1 : 0 })).sort((a, b) => a.seen - b.seen);
-        for (const { bot } of tired.slice(0, Math.min(surplus - leaving, Math.ceil(surplus / 20)))) {
+        const missed = this.missed;
+        const importance = (bot: Bot) => {
+            const rank = missed.indexOf(bot.player.username);
+            return bot.party.hasHuman ? 3 : rank !== -1 ? 2 - rank / missed.length : Number(Crowd.inSight(bot.player));
+        };
+        const tired = awake.map(bot => ({ bot, importance: importance(bot) })).sort((a, b) => a.importance - b.importance);
+        // more people than we need may be leaving already
+        const amount = Math.max(0, Math.min(surplus - leaving, Math.ceil(surplus / 20)));
+        for (const { bot } of tired.slice(0, amount)) {
             bot.bedtime = now;
             bot.life.stop();
         }
@@ -219,6 +271,73 @@ export default class BotManager {
         }
     }
 
+    /** Notices which humans come and go. */
+    private lookOut(): void {
+        const present = new Set([...World.playerLoop.all()].filter(isHuman).map(player => player.username));
+        for (const username of present) {
+            if (!this.visitors.has(username)) {
+                this.visitors.add(username);
+                this.expect(username);
+            }
+        }
+        for (const username of this.visitors) {
+            if (!present.has(username)) {
+                this.visitors.delete(username);
+            }
+        }
+    }
+
+    /** Those who know a human make sure that they are around. */
+    private expect(human: string): void {
+        // where there is only room for a few, the ones they met last are enough
+        const places = this.target > 0 ? Math.min(BotManager.FRIENDS, this.target) : BotManager.FRIENDS;
+        for (const username of this.circle.of(human, places)) {
+            if (this.accounts.has(username) && !this.online.has(username)) {
+                this.expected.add(username);
+            }
+        }
+    }
+
+    /** Usernames of those that somebody who is online now, or will be any minute, would look for. Whom they met last comes first. */
+    private get missed(): string[] {
+        const humans = this.visitors.size > 0 || World.currentTick > BotManager.RUSH ? [...this.visitors] : this.circle.recent(BotManager.FRIENDS);
+        const circles = humans.map(human => this.circle.of(human, BotManager.FRIENDS));
+        return Array.from({ length: BotManager.FRIENDS }, (_, i) => circles.flatMap(friends => friends.slice(i, i + 1))).flat();
+    }
+
+    /** Lets in one of those who are expected, unless somebody would see them appear. Right after a restart that is what everybody does. */
+    private reunite(): Bot | null {
+        const isBusyHour = World.currentTick < BotManager.RUSH;
+        for (const username of this.expected) {
+            const account = this.accounts.get(username);
+            if (!account || this.online.has(username)) {
+                this.expected.delete(username);
+            } else if (!World.getPlayerByUsername(username) && (isBusyHour || !(account.at && Crowd.inSight(account.at)))) {
+                this.expected.delete(username);
+                return this.letIn(() => this.welcomeBack(username, account), account);
+            }
+        }
+        return null;
+    }
+
+    /** Something happened between one of our players and a human that both will want to remember. */
+    treasure(bot: Bot, human: string): void {
+        this.circle.add(human, bot.player.username);
+        this.unsaved.add(bot);
+    }
+
+    /** Writes down what happened with humans, long before it is time to save everything. */
+    private keep(): void {
+        this.circle.save();
+        for (const bot of this.unsaved) {
+            if (this.online.get(bot.player.username) === bot && bot.loggedInAt !== -1) {
+                bot.collectThoughts();
+                this.writeMemory(bot.player.username, bot.memory);
+            }
+        }
+        this.unsaved.clear();
+    }
+
     /** Somebody who is not online comes online, unless everybody would see them appear. */
     private invite(): Bot | null {
         const now = Date.now();
@@ -230,14 +349,18 @@ export default class BotManager {
         const curious = rested.length === 0 ? crowded < BotManager.MAX_REGULARS : chance(crowded < BotManager.REGULARS ? 0.35 : crowded < BotManager.MAX_REGULARS ? 0.02 : 0);
         // whoever was near a human comes back sooner, so that the streets around them do not empty
         const back = curious ? null : (draw(rested, ([, account]) => (account.at ? Crowd.pull(account.at) : 1)) ?? offline.sort((a, b) => a[1].awayUntil - b[1].awayUntil)[0]);
+        return this.letIn(() => (curious ? this.welcome() : back ? this.welcomeBack(...back) : null), back?.[1]);
+    }
+
+    /** Somebody who can not get out of bed is no reason for the world to stand still. */
+    private letIn(enter: () => Bot | null, account?: Account): Bot | null {
         try {
-            return curious ? this.welcome() : back ? this.welcomeBack(...back) : null;
+            return enter();
         } catch (err) {
-            // somebody who can not get out of bed is no reason for the world to stand still
             Bot.mishaps++;
-            printException(`[Bots] ${back?.[0] ?? 'Somebody new'} could not log in`, err);
-            if (back) {
-                back[1].awayUntil = now + 24 * 3600_000;
+            printException(`[Bots] ${account?.persona.name ?? 'Somebody new'} could not log in`, err);
+            if (account) {
+                account.awayUntil = Date.now() + 24 * 3600_000;
             }
             return null;
         }
@@ -311,7 +434,12 @@ export default class BotManager {
         }
         customize?.(player);
 
-        const bot = new Bot(player, persona, known ? this.readMemory(username) : new Memory());
+        const memory = known ? this.readMemory(username) : new Memory();
+        if (memory.context && this.accounts.get(username)?.awayUntil !== 0) {
+            // whatever they were in the middle of was a while ago
+            memory.context = { ...memory.context, life: null, team: null };
+        }
+        const bot = new Bot(player, persona, memory);
         const scene = existing || customize ? null : liveThrough(bot);
         // the dedicated ones stay longer
         const [shortest, longest] = BotManager.SESSION;
@@ -320,9 +448,10 @@ export default class BotManager {
             this.openings.set(bot, scene);
         }
 
-        if (!known) {
-            this.rosterDirty = true;
-            this.hasNewcomers = true;
+        this.rosterDirty = true;
+        this.hasNewcomers ||= !known;
+        if (!existing) {
+            this.newcomers.add(username);
         }
         this.accounts.set(username, { ...this.accounts.get(username), persona, awayUntil: 0 });
         this.online.set(username, bot);
@@ -371,6 +500,8 @@ export default class BotManager {
         }
         try {
             write(this.file(player.username, 'sav'), player.save());
+            player.bot.memory.balance();
+            player.bot.collectThoughts();
             this.writeMemory(player.username, player.bot.memory);
         } catch (err) {
             printException(`[Bots] Could not save ${player.username}`, err);
@@ -390,6 +521,7 @@ export default class BotManager {
             if (World.shutdownSoon) {
                 this.saveRoster();
                 this.switchboard.save();
+                this.circle.save();
             }
         }
         return true;

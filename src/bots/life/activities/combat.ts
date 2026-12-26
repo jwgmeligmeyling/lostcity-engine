@@ -1,7 +1,6 @@
 import { Bank } from '#/bots/atlas/banks.js';
 import { Spot } from '#/bots/atlas/spots.js';
 import type Bot from '#/bots/Bot.js';
-import { talk } from '#/bots/body/dialogue.js';
 import { Urgency } from '#/bots/cortex/Cortex.js';
 import { objId, objName } from '#/bots/ids.js';
 import { Activity, Order, Session } from '#/bots/life/Activity.js';
@@ -9,7 +8,6 @@ import { placesFor } from '#/bots/life/targets.js';
 import { foods } from '#/bots/Lore.js';
 import { KING_BLACK_DRAGON, Quarry } from '#/bots/lore/monsters.js';
 import { Flow, rest, until } from '#/bots/nervous/Flow.js';
-import { isDone, questById } from '#/bots/persona/quests.js';
 import { bankById, Load } from '#/bots/skills/bank.js';
 import { devotion, ownedPotion, recharge, stopPraying } from '#/bots/skills/boosts.js';
 import { escape, escapeKit } from '#/bots/skills/escape.js';
@@ -17,6 +15,7 @@ import { health, rations } from '#/bots/skills/fight.js';
 import { bankLoot, bankOf, calledAway, travel } from '#/bots/skills/gather.js';
 import { canTakeOn, chooseHunt, describeKills, Ending, Expedition, habitats, HOPELESS, hunting, outlook, planFor, prepare, recover, rethink, standOf, Tally, wishOf } from '#/bots/skills/hunt.js';
 import { journey } from '#/bots/skills/journey.js';
+import { askForShield, canAskForShield, DRAGON_SHIELD } from '#/bots/skills/shield.js';
 import { PlayerStat } from '#/engine/entity/PlayerStat.js';
 import World from '#/engine/World.js';
 
@@ -248,30 +247,7 @@ function feast(bot: Bot): number {
     return total;
 }
 
-const DRAGON_SHIELD = 'antidragonbreathshield';
 const needsShield = (bot: Bot, boss: Boss) => /dragon/.test(boss.quarry.name) && bot.pack.owned(DRAGON_SHIELD) === 0;
-
-/** Where the duke lives, who has a shield for everybody who once took on the dragon of Crandor. */
-const DUKE = { x: 3210, z: 3222, level: 1 };
-
-function* askForShield(bot: Bot, session: Session): Flow<boolean> {
-    const { eyes, hands, pack } = bot;
-    if (pack.isFull) {
-        yield* bankLoot(bot, []);
-    }
-    for (let attempt = 0; attempt < 4 && session.going && !pack.has(DRAGON_SHIELD); attempt++) {
-        if (!(yield* travel(bot, session, DUKE, 4))) {
-            return false;
-        }
-        const duke = eyes.npc('duke_of_lumbridge');
-        if (duke && hands.useNpc(duke, 1)) {
-            yield* until(() => bot.player.modalChat !== -1, 12);
-            yield* talk(bot, ['I seek a shield'], 30);
-        }
-        yield* rest(1);
-    }
-    return pack.has(DRAGON_SHIELD);
-}
 
 /** The nearest lair of a boss that we know how to get into. */
 const lairOf = (bot: Bot, boss: Boss, order: Order): Spot | undefined => placesFor(order, habitats(boss.quarry)).find(spot => journey(bot, spot, bankById(boss.bank) ?? undefined));
@@ -282,7 +258,7 @@ function objection(bot: Bot, boss: Boss): string | null {
     if (level(bot) < boss.level) {
         return `you need to be about combat level ${boss.level} to take on ${boss.quarry.name}, and you are ${level(bot)}`;
     }
-    if (needsShield(bot, boss) && !isDone(player, questById('dragon'))) {
+    if (needsShield(bot, boss) && !canAskForShield(bot)) {
         return 'you have no anti-dragon shield, and without one the fire of a dragon kills you';
     }
     if (boss.key && pack.owned(boss.key) === 0) {
@@ -385,7 +361,9 @@ function* gather(bot: Bot, session: Session, raid: Raid, bank: Bank): Flow<void>
     const { name } = raid.boss.quarry;
     const others = peersOf(bot, raid).map(other => other.displayName);
     cortex.journal.add(`you are at ${bank.name} for a trip to the ${name}${others.length > 0 ? `, together with ${others.join(', ')}` : ', and hope that others will join you'}`);
-    cortex.ponder(`You are about to leave for the ${name}. ${others.length > 0 ? `${others.join(' and ')} ${others.length > 1 ? 'are' : 'is'} coming along.` : 'More people would make it a lot easier.'}`, Urgency.BANTER, bot.between(3, 20));
+    cortex.ponder(`You are about to leave for the ${name}. ${others.length > 0 ? `${others.join(' and ')} ${others.length > 1 ? 'are' : 'is'} coming along.` : 'More people would make it a lot easier.'}`, Urgency.BANTER, {
+        delay: bot.between(3, 20)
+    });
 
     while (session.going && World.currentTick < raid.departure) {
         // nobody stands on the same spot for minutes
@@ -450,7 +428,7 @@ const bossTrip: Activity = {
         try {
             if (needsShield(bot, boss)) {
                 campaigns.get(bot)!.phase = 'shopping';
-                if (!(yield* askForShield(bot, session)) && session.going) {
+                if (!(yield* askForShield(bot, () => calledAway(session))) && session.going) {
                     session.fail('the Duke of Lumbridge did not give you an anti-dragon shield');
                 }
             }
@@ -480,7 +458,7 @@ const bossTrip: Activity = {
                     break;
                 }
                 campaigns.get(bot)!.phase = 'fighting';
-                cortex.ponder(`You are at ${raid.spot.name}.`, Urgency.MUSING, 2);
+                cortex.ponder(`You are at ${raid.spot.name}.`, Urgency.MUSING, { delay: 2 });
                 const ending = yield* hunting(bot, session, trip, tally, { buries: false, allOut: true, patience: 400 });
                 yield* stopPraying(bot);
                 campaigns.get(bot)!.phase = 'leaving';

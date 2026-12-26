@@ -4,8 +4,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
-import { seatsFor } from '#/bots/llm/createModel.js';
+import { createModel, seatsFor } from '#/bots/llm/createModel.js';
 import Model, { callsInText, ModelError, Prompt, Thought } from '#/bots/llm/Model.js';
+import OllamaModel from '#/bots/llm/OllamaModel.js';
 import OpenAIModel from '#/bots/llm/OpenAIModel.js';
 import ThinkTank from '#/bots/llm/ThinkTank.js';
 import Lexicon from '#/bots/lore/lexicon.js';
@@ -46,14 +47,24 @@ async function later(milliseconds: number, run: () => Promise<void>): Promise<vo
     }
 }
 
+interface Received {
+    headers: http.IncomingHttpHeaders;
+    url: string;
+    body: string;
+}
+
 /** A service that keeps what is sent to it and always gives the same answer. */
-async function service(answer: unknown, use: (url: string, received: http.IncomingHttpHeaders[]) => Promise<void>): Promise<void> {
-    const received: http.IncomingHttpHeaders[] = [];
+async function service(answer: unknown, use: (url: string, received: Received[]) => Promise<void>): Promise<void> {
+    const received: Received[] = [];
     const server = http.createServer((request, response) => {
-        received.push(request.headers);
-        request.resume();
-        response.setHeader('content-type', 'application/json');
-        response.end(JSON.stringify(answer));
+        const { headers, url = '' } = request;
+        const parts: string[] = [];
+        request.setEncoding('utf8').on('data', part => parts.push(part));
+        request.on('end', () => {
+            received.push({ headers, url, body: parts.join('') });
+            response.setHeader('content-type', 'application/json');
+            response.end(JSON.stringify(answer));
+        });
     });
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
@@ -236,7 +247,7 @@ const scenarios: Scenario[] = [
                     } finally {
                         Environment.bots.llm = llm;
                     }
-                    assert.equal(received[3].authorization, 'Bearer OURS');
+                    assert.equal(received[3].headers.authorization, 'Bearer OURS');
                 })
             )
     },
@@ -266,6 +277,53 @@ const scenarios: Scenario[] = [
             await assert.rejects(ask({ choices: [{ error: { message: 'Overloaded' }, finish_reason: 'error', message: { content: '' } }] }), /^ModelError: Overloaded$/);
             await assert.rejects(ask({ object: 'nothing' }), /^ModelError: {"object":"nothing"}$/);
             assert.deepEqual((await ask({ error: null, choices: [{ message: { content: 'say hi' } }] })).calls, [{ name: 'say', input: { text: 'hi' } }]);
+            await assert.rejects(ask({ error: { message: 'the request exceeds the available context size (4096 tokens)' } }), /set the context length of the model to 8192 or more/);
+        }
+    },
+    {
+        name: 'mind: Ollama makes room for everything somebody remembers',
+        run: async () => {
+            const create = (baseUrl: string) => createModel({ ...Environment.bots.llm, provider: 'openai', baseUrl, model: 'some-model' });
+            for (const address of ['', 'http://localhost:11434/v1', 'http://host.docker.internal:11434/v1/']) {
+                assert((await create(address)) instanceof OllamaModel, address);
+            }
+            for (const address of ['http://localhost:1234/v1', 'https://openrouter.ai/api/v1', 'not an address']) {
+                assert(!((await create(address)) instanceof OllamaModel), address);
+            }
+
+            const answer = { message: { content: '', tool_calls: [{ function: { name: 'say', arguments: { text: 'hi' } } }] }, prompt_eval_count: 4500, prompt_eval_cached_count: 3500, eval_count: 20 };
+            await service(answer, async (baseUrl, received) => {
+                const ollama = new OllamaModel({ baseUrl: `${baseUrl}/v1`, model: 'some-model', apiKey: '', extra: { think: false, options: { temperature: 1 } } });
+                assert.deepEqual(await ollama.think(PROMPT, AbortSignal.timeout(5000)), { calls: [{ name: 'say', input: { text: 'hi' } }], usage: { input: 4500, cached: 3500, output: 20 } });
+                const [{ url, body }] = received;
+                assert.equal(url, '/api/chat');
+                const { think, options, tools } = JSON.parse(body);
+                assert.deepEqual([think, options.num_ctx, options.temperature, tools.length], [false, 8192, 1, 1]);
+
+                // settings by the names that every other service has for them, and an address without the end
+                const other = new OllamaModel({ baseUrl, model: 'some-model', apiKey: '', extra: { reasoning_effort: 'none', max_tokens: 300, temperature: 0.5 } });
+                await other.think(PROMPT, AbortSignal.timeout(5000));
+                const second = JSON.parse(received[1].body);
+                assert.deepEqual([second.think, second.options.num_predict, second.options.temperature, second.max_tokens], [false, 300, 0.5, undefined]);
+                await other.alternatives(AbortSignal.timeout(5000));
+                assert.deepEqual(
+                    received.slice(1).map(({ url }) => url),
+                    ['/api/chat', '/v1/models']
+                );
+            });
+        }
+    },
+    {
+        name: 'mind: knows which problems go away by themselves',
+        run: async () => {
+            const { refusal } = await import('#/bots/llm/OpenAIModel.js');
+            for (const status of [400, 401, 403, 404, 422]) {
+                assert((await refusal(new Response('no', { status }))).fatal, `${status}`);
+            }
+            for (const status of [408, 429, 500, 503]) {
+                assert(!(await refusal(new Response('no', { status }))).fatal, `${status}`);
+            }
+            assert.equal((await refusal(new Response('later', { status: 429, headers: { 'retry-after': '30' } }))).retryAfter, 30);
         }
     }
 ];

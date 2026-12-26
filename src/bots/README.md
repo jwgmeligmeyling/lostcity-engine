@@ -30,9 +30,9 @@ Open the setup page (`npm run setup`, or http://localhost:8898/setup while the w
 | `dataDir` | Where their accounts are kept. Delete the folder to start over with new players. |
 | `llm.provider` | `openai` for everything that speaks the Chat Completions protocol (Ollama, LM Studio, llama.cpp, vLLM, OpenAI, OpenRouter, Gemini, Mistral, ...), `anthropic`, or `none`. |
 | `llm.baseUrl` | Address of the service. |
-| `llm.model` | Any model that supports tool calling. |
+| `llm.model` | Any model that supports tool calling and can read 8192 tokens at once. Ollama is told to make room for that. In LM Studio, llama.cpp and vLLM the context length is a setting. |
 | `llm.apiKey` | For online services. The environment variable `BOTS_LLM_API_KEY` goes first. The setup page can only test with that one after a restart with the new service. |
-| `llm.extra` | Json that is added to every request, for example `{"reasoning_effort": "low"}`. |
+| `llm.extra` | Json that is added to every request, for example `{"reasoning_effort": "low"}`. Ollama has its own: `{"think": false}` or `{"options": {"num_ctx": 16384}}`. |
 | `llm.callsPerMinute`, `llm.concurrency` | Limits for all of them together. `concurrency` is how many think at the same time. 0 chooses for you: one at a time for a model on your own computer, four for a service. |
 | `llm.dailyTokens` | They stop thinking when these are used up. 0 is no limit. |
 
@@ -54,8 +54,34 @@ Just like you would to a player.
 - *"follow me"*, *"attack the guard"*, *"help im dying"*, *"u can go now thx"*
 - *"selling 100 lobs 15k"*, *"can i borrow a rune scim"*, *"got any food?"*
 - *"where do i mine coal"*, *"what lvl r u"*, *"y do u need so many logs"*
+- *"lets hunt dragons"* They bring a shield against dragonfire, from the bank or from the Duke of Lumbridge, or tell you that they have none.
+- *"please trade me for ur share of the loot"* They keep count of what they picked up while you were fighting together, and divide it by worth. What can not be divided they make up for in coins, as far as they have those.
+- *"what were we talking about"*, *"still up for those dragons?"* Also tomorrow, see below.
 
 They know that they are computer players and say so when you ask. They can say no. A level 80 has better things to do than kill chickens, and nobody follows a stranger with a skull into level 40 Wilderness. Say a name to talk to somebody in particular, or whisper to them from anywhere.
+
+## What they know and remember
+
+With every thought the language model gets to read who it is (name, story, way of typing, goal), all its levels, what it carries, wears and has in the bank, what it is doing, who is around and with whom it is teamed up for what. On top of that:
+
+| | How long | Survives a restart |
+| --- | --- | --- |
+| What happened around them, word for word | The last 16 things of the last 15 minutes | Yes |
+| What you and they said to each other | The last 40 lines, of which 16 are read at a time | Yes |
+| Notes about you, which they write themselves when a conversation is over: plans, promises, what you are after | The last 16 | Yes |
+| How much they like you, your friendship, what they gave you | Fades slowly | Yes |
+| Things they did: levels, deaths, trips with others | The last 30, of which 4 are read at a time | Yes |
+| What you picked up together, and who had their share | Two days | Yes |
+| Levels, items, quests, place in the world | For good | Yes |
+| What they were doing, your team and your plan | Until it is done | Yes. They wait a quarter of an hour for you to come back |
+
+After a restart the same people are around as before, where they were, and go on with what they were doing. Only the count of an errand ("get me 100 coal") starts over.
+
+Stopping the server with Ctrl+C saves everything. When it is killed or the power goes out, they lose at most five minutes of play, and about fifteen seconds of what they talked about with you.
+
+A bot that logs out by itself at the end of its day says goodbye first. That ends the team, but it remembers you and the plan. Those who know you come online first when the server starts and when you log in.
+
+All of this is in `dataDir`: `accounts/<name>.sav` is a regular save file, `accounts/<name>.json` is what they remember. Read it to see what somebody thinks of you.
 
 ## How it works
 
@@ -118,6 +144,7 @@ The lab plays scenarios in a world without clients, as fast as the processor all
 npm run bots:check                  # everything
 npm run bots:check party events     # some of it
 npm run bots:talk "hey wats up"     # one conversation with the language model that has been set up
+npm run bots:talk "im saving for a rune plate" /restart "what was i saving for?"
 npm run bots:soak                   # a full world for an hour of game time: speed, exceptions, who gets stuck
 npm run bots:census                 # who lives here
 ```

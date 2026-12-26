@@ -1,4 +1,5 @@
 import Model from '#/bots/llm/Model.js';
+import OllamaModel from '#/bots/llm/OllamaModel.js';
 import OpenAIModel from '#/bots/llm/OpenAIModel.js';
 import Environment from '#/util/Environment.js';
 
@@ -34,5 +35,6 @@ export async function createModel(settings: Settings = Environment.bots.llm, api
         const { default: AnthropicModel } = await import('#/bots/llm/AnthropicModel.js');
         return new AnthropicModel({ baseUrl, model, apiKey, extra });
     }
-    return new OpenAIModel({ baseUrl: baseUrl || OLLAMA, model, apiKey, extra });
+    const options = { baseUrl: baseUrl || OLLAMA, model, apiKey, extra };
+    return OllamaModel.isAt(options.baseUrl) ? new OllamaModel(options) : new OpenAIModel(options);
 }

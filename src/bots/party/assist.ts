@@ -7,6 +7,7 @@ import { isWilderness } from '#/bots/nav/WorldNav.js';
 import { Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { isInCombat, isTaken, rations } from '#/bots/skills/fight.js';
 import { styleOf } from '#/bots/skills/gear.js';
+import { DRAGON_SHIELD } from '#/bots/skills/shield.js';
 import NpcType from '#/cache/config/NpcType.js';
 import ObjType from '#/cache/config/ObjType.js';
 import { CoordGrid } from '#/engine/CoordGrid.js';
@@ -89,7 +90,7 @@ export function threat(bot: Bot, npc: Npc, friends: readonly Player[] = []): str
     const { player, persona } = bot;
     const type = NpcType.get(npc.type);
     const name = nameOf(npc);
-    if (breathesFire(type) && !bot.pack.wears('antidragonbreathshield')) {
+    if (breathesFire(type) && !bot.pack.wears(DRAGON_SHIELD)) {
         return `the ${name} breathes fire and you are not wearing a shield against that`;
     }
     const { time, pain, worst } = odds(bot, outfit(bot), styleOf(bot), type);

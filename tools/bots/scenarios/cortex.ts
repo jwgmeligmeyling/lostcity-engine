@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import type BotType from '#/bots/Bot.js';
 import { Urgency } from '#/bots/cortex/Cortex.js';
 import { pretendsToBeHuman } from '#/bots/cortex/honesty.js';
 import { mentions } from '#/bots/cortex/people.js';
@@ -279,6 +280,142 @@ const scenarios: Scenario[] = [
             }
             said.push(...bot.mouth.recent);
             assert.deepEqual(said, ['ur such a nub', 'lol']);
+        }
+    },
+    {
+        name: 'cortex: still answers when the model fails once, but does not keep at it forever',
+        run: async lab => {
+            let failures = 1;
+            let tries = 0;
+            lab.tune(({ situation }) => {
+                if (!situation.includes('says to you')) {
+                    return [];
+                }
+                tries++;
+                if (failures-- > 0) {
+                    throw new Error('Part of a scenario');
+                }
+                return [{ name: 'say', input: { text: 'sry was busy' } }];
+            });
+            const bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, activity: 'hanging out', order: { place: 'Lumbridge castle courtyard' } });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            human.mouth.say('mithblade u there?');
+            await lab.expect('an answer', () => bot.mouth.recent.includes('sry was busy'), 2000);
+            assert.equal(tries, 2);
+            failures = Infinity;
+            human.mouth.say('mithblade what lvl r u');
+            await lab.expect('two more tries', () => tries === 4, 2000);
+            await lab.run(1000);
+            assert.equal(tries, 4);
+        }
+    },
+    {
+        name: 'cortex: answers everybody who asks something, not only the last one',
+        run: async lab => {
+            lab.tune(({ situation }) => {
+                const now = situation.slice(situation.lastIndexOf('# Now'));
+                return now.includes('Grandpa Axe says to you') ? [{ name: 'say', input: { text: 'str 40' } }] : now.includes('Uncle Bob says to you') ? [{ name: 'say', input: { text: 'nah selling none' } }] : [];
+            });
+            const bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, activity: 'hanging out', order: { place: 'Lumbridge castle courtyard' } });
+            const axe = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            const bob = await lab.spawn({ name: 'Uncle Bob', at: [3221, 3219], puppet: true });
+            axe.mouth.say('mithblade whats ur str lvl');
+            bob.mouth.say('mithblade u selling lobs?');
+            await lab.expect('both answers', () => ['str 40', 'nah selling none'].every(line => bot.mouth.recent.includes(line)), 100);
+        }
+    },
+    {
+        name: 'cortex: hears what is said while it is still thinking of an answer',
+        run: async lab => {
+            const questions: string[] = [];
+            lab.tune(({ situation }) => {
+                const question = situation.match(/Grandpa Axe says to you: "([^"]+)"/)?.[1];
+                questions.push(...(question ? [question] : []));
+                return question ? [{ name: 'say', input: { text: `answer ${questions.length}` } }] : [];
+            }, 100);
+            const bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, activity: 'hanging out', order: { place: 'Lumbridge castle courtyard' } });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            human.mouth.say('mithblade whats ur str lvl');
+            await lab.expect('the bot to think', () => questions.length === 1, 30);
+            await lab.run(30);
+            human.mouth.say('and ur attack');
+            await lab.expect('both answers', () => bot.mouth.recent.includes('answer 2'), 400);
+            assert.deepEqual(questions, ['Mithblade whats ur str lvl', 'And ur attack']);
+            // long after that, but it was the bot who had the last word
+            await lab.run(20);
+            human.mouth.say('nice');
+            await lab.expect('it to know that this is part of it', () => questions.length === 3, 30);
+        }
+    },
+    {
+        name: 'cortex: knows when somebody turns to another player',
+        run: async lab => {
+            const asked: string[] = [];
+            lab.tune(({ character, situation }) => {
+                const line = situation.slice(situation.lastIndexOf('# Now')).match(/Grandpa Axe says to you: "([^"]+)"/)?.[1];
+                if (!line) {
+                    return [];
+                }
+                asked.push(`${character.match(/Your name is (\w+)/)?.[1]}: ${line}`);
+                return [{ name: 'say', input: { text: `answer ${asked.length}` } }];
+            });
+            const courtyard = { activity: 'hanging out', order: { place: 'Lumbridge castle courtyard' } };
+            await lab.spawn({ name: 'Mithblade', at: LUMBRIDGE, ...courtyard });
+            await lab.spawn({ name: 'Bronzelad', at: [3221, 3219], ...courtyard });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            for (const line of ['mithblade hows it going', 'bronzelad what lvl r u', 'thats pretty high']) {
+                const before = asked.length;
+                human.mouth.say(line);
+                await lab.expect(`somebody to answer "${line}"`, () => asked.length > before, 60);
+                await lab.run(15);
+            }
+            assert.deepEqual(asked, ['Mithblade: Mithblade hows it going', 'Bronzelad: Bronzelad what lvl r u', 'Bronzelad: Thats pretty high']);
+        }
+    },
+    {
+        name: 'cortex: bots do not whisper to each other forever',
+        run: async lab => {
+            let whispers = 0;
+            lab.tune(({ situation }) => {
+                const from = situation.slice(situation.lastIndexOf('# Now')).match(/(\S+) whispered to you/)?.[1];
+                whispers += Number(!!from);
+                return from ? [{ name: 'say', input: { text: `lol ${whispers}`, to: from } }] : [];
+            });
+            const one = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, script: () => rest(1) });
+            const two = await lab.spawn({ name: 'Bronzelad', at: [3210, 3424], script: () => rest(1) });
+            one.mouth.whisper(two.player.username, 'hey');
+            await lab.run(200);
+            assert.equal(whispers, 0, 'talk while there is nobody to notice');
+            await lab.spawn({ name: 'Grandpa Axe', at: [3094, 3244], puppet: true });
+            for (let i = 0; i < 5; i++) {
+                one.mouth.whisper(two.player.username, `hey ${i}`);
+                await lab.run(300);
+            }
+            assert(whispers < 60, `${whispers} whispers`);
+            const before = whispers;
+            await lab.run(300);
+            assert.equal(whispers, before, 'still at it');
+        }
+    },
+    {
+        name: 'cortex: tries again for somebody who is waiting, whatever else is on its mind',
+        run: async lab => {
+            let tries = 0;
+            let bot: BotType | null = null;
+            lab.tune(({ situation }) => {
+                if (!situation.includes('Grandpa Axe says to you')) {
+                    return [];
+                }
+                if (++tries === 1) {
+                    bot!.cortex.ponder('It is a nice day.', Urgency.MUSING);
+                    throw new Error('Part of a scenario');
+                }
+                return [{ name: 'say', input: { text: 'sry was busy' } }];
+            });
+            bot = await lab.spawn({ name: 'Mithblade9', at: LUMBRIDGE, activity: 'hanging out', order: { place: 'Lumbridge castle courtyard' } });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3223, 3219], puppet: true });
+            human.mouth.say('mithblade u there?');
+            await lab.expect('an answer', () => bot.mouth.recent.includes('sry was busy'), 2000);
         }
     }
 ];

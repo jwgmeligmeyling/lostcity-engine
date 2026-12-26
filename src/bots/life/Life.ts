@@ -14,6 +14,12 @@ interface Plan {
     chosen: boolean;
 }
 
+/** What it takes to go on with an activity after the server was down. */
+export interface LifeContext {
+    activity: string;
+    order: Order;
+}
+
 /**
  * What the bot does with its day. The cortex decides what that is with {@link start}. When it has no opinion, takes too
  * long or there is no language model, the bot does what it feels like.
@@ -49,6 +55,20 @@ export default class Life implements Faculty {
 
     reset(): void {
         this.begin();
+    }
+
+    snapshot(): LifeContext | null {
+        const plan = this.next ?? this.current;
+        return plan && { activity: plan.activity.name, order: plan.order };
+    }
+
+    /** Goes on with what we were doing when we were last here. Returns what that is, if it still exists. */
+    resume({ activity, order }: LifeContext): Activity | null {
+        const known = activities.find(({ name }) => name === activity) ?? null;
+        if (known) {
+            this.start(known, order);
+        }
+        return known;
     }
 
     /** Wraps up the current activity and starts this one. */

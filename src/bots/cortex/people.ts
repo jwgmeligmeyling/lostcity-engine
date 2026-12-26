@@ -5,6 +5,7 @@ import ObjType from '#/cache/config/ObjType.js';
 import type Player from '#/engine/entity/Player.js';
 import World from '#/engine/World.js';
 import * as rsbuf from '#/network/rsbuf/index.js';
+import { toDisplayName } from '#/util/JString.js';
 
 /** Somebody of flesh and blood. Only to decide who goes first: bots are never told. */
 export function isHuman(player: Player): boolean {
@@ -17,9 +18,15 @@ export function findPlayer(bot: Bot, name: string, anywhere: boolean = false): P
     if (!wanted) {
         return null;
     }
-    const visible = bot.eyes.players();
-    const matches = (candidates: Player[]) => candidates.find(player => simplify(player.displayName) === wanted) ?? (wanted.length >= 3 ? candidates.find(player => simplify(player.displayName).startsWith(wanted)) : undefined);
-    return matches(visible) ?? (anywhere ? matches([...World.playerLoop.all()].filter(player => player !== bot.player)) : undefined) ?? null;
+    // those in sight go first, but somebody who is really called that goes before anybody else
+    const candidates = [...bot.eyes.players(), ...(anywhere ? [...World.playerLoop.all()].filter(player => player !== bot.player) : [])];
+    return candidates.find(player => simplify(player.displayName) === wanted) ?? (wanted.length >= 3 ? candidates.find(player => simplify(player.displayName).startsWith(wanted)) : undefined) ?? null;
+}
+
+/** The same for the name of somebody we know, who does not have to be online. */
+export function findAcquaintance(bot: Bot, name: string): string | null {
+    const player = findPlayer(bot, name, true);
+    return player && simplify(player.displayName) === simplify(name) ? player.displayName : (bot.memory.recall(toDisplayName(name))?.name ?? player?.displayName ?? null);
 }
 
 function simplify(name: string): string {
