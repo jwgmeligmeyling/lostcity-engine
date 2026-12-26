@@ -306,7 +306,8 @@ const scenarios: Scenario[] = [
             const burying = activities.find(activity => activity.name === 'burying bones')!;
             bot.life.forced = null;
             bot.life.start(burying);
-            await lab.expect('to do something else', () => /bones/.test(bot.life.doing), 20);
+            // the cow may not agree, and hit back first
+            await lab.expect('to do something else', () => /bones/.test(bot.life.doing), 200);
         }
     },
     {
