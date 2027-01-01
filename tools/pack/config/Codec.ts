@@ -29,6 +29,7 @@ export interface ConfigCodec {
     encode(name: string, config: ConfigLine[], ctx: ConfigContext, client: Packet, server: Packet): void;
     meta?(name: string, config: ConfigLine[], ctx: ConfigContext): Uint8Array | null;
     synth?(name: string, ctx: ConfigContext): ConfigLine[] | null;
+    serverOnly?(config: ConfigLine[]): boolean;
 }
 
 export function isConfigBoolean(input: string): boolean {
