@@ -23,6 +23,7 @@ export interface WorldConfig {
         members: boolean;
         autoSubscribeMembers: boolean;
         xpRate: number;
+        dropRate: number;
         production: boolean;
         minimumWealthValueEvent: number;
         debug: boolean;
@@ -70,6 +71,9 @@ export interface WorldConfig {
     };
 }
 
+// high enough for every unique drop to reach its limit, low enough for drop table scripts to multiply with it
+export const MAX_DROP_RATE = 10_000;
+
 const worldConfigPath = path.resolve('data/config/world.json');
 const legacyEnvPath = path.resolve('.env');
 
@@ -98,6 +102,7 @@ export function createDefaultWorldConfig(): WorldConfig {
             members: true,
             autoSubscribeMembers: true,
             xpRate: 1,
+            dropRate: 1,
             production: false,
             minimumWealthValueEvent: 10,
             debug: true,
@@ -202,6 +207,7 @@ export function validateWorldConfig(config: WorldConfig): Record<string, string>
     if (!Number.isInteger(config.node.xpRate) || config.node.xpRate < 0) {
         errors['node.xpRate'] = 'Enter a whole number of 0 or more.';
     }
+    checkRange('node.dropRate', config.node.dropRate, 1, MAX_DROP_RATE);
     checkRange('node.hopTime', config.node.hopTime, 0, 86400000);
     checkRange('node.minimumWealthValueEvent', config.node.minimumWealthValueEvent, 0, 2147483647);
     checkRange('node.rateLimitAddressLogin', config.node.rateLimitAddressLogin, 0, 100000);
@@ -314,6 +320,7 @@ function migrateFromLegacyEnv(defaults: WorldConfig, env: Record<string, string>
     config.node.members = tryParseBoolean(env.NODE_MEMBERS, config.node.members);
     config.node.autoSubscribeMembers = tryParseBoolean(env.NODE_AUTO_SUBSCRIBE_MEMBERS, config.node.autoSubscribeMembers);
     config.node.xpRate = tryParseInt(env.NODE_XPRATE, config.node.xpRate);
+    config.node.dropRate = tryParseInt(env.NODE_DROPRATE, config.node.dropRate);
     config.node.production = tryParseBoolean(env.NODE_PRODUCTION, config.node.production);
     config.node.minimumWealthValueEvent = tryParseInt(env.NODE_MINIMUM_WEALTH_VALUE_EVENT, config.node.minimumWealthValueEvent);
     config.node.debug = tryParseBoolean(env.NODE_DEBUG, config.node.debug);
