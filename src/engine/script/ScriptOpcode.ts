@@ -271,6 +271,10 @@ export const enum ScriptOpcode {
     LOC_PARAM, // official
     LOC_SHAPE,
     LOC_TYPE, // official
+    LOC_GATHER_START, // custom: rocks and trees shared by several players, see LocGatherers
+    LOC_GATHER_ROLL, // custom
+    LOC_GATHER_DEPLETE, // custom
+    LOC_GATHER_SHARED, // custom
 
     // Obj ops (3500-4000)
     OBJ_ADD = 3500, // official
@@ -726,6 +730,10 @@ export const ScriptOpcodeMap: Map<string, number> = new Map([
     ['LOC_PARAM', ScriptOpcode.LOC_PARAM],
     ['LOC_SHAPE', ScriptOpcode.LOC_SHAPE],
     ['LOC_TYPE', ScriptOpcode.LOC_TYPE],
+    ['LOC_GATHER_START', ScriptOpcode.LOC_GATHER_START],
+    ['LOC_GATHER_ROLL', ScriptOpcode.LOC_GATHER_ROLL],
+    ['LOC_GATHER_DEPLETE', ScriptOpcode.LOC_GATHER_DEPLETE],
+    ['LOC_GATHER_SHARED', ScriptOpcode.LOC_GATHER_SHARED],
 
     ['OBJ_ADD', ScriptOpcode.OBJ_ADD],
     ['OBJ_ADDALL', ScriptOpcode.OBJ_ADDALL],
