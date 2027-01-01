@@ -11,6 +11,10 @@
     "#tools/*": "./tools/*"
   },
   "scripts": {
+    "bots:census": "tsx tools/bots/census.ts",
+    "bots:check": "tsx tools/bots/check.ts",
+    "bots:soak": "tsx tools/bots/soak.ts",
+    "bots:talk": "tsx tools/bots/talk.ts",
     "build": "tsx tools/pack/Build.ts",
     "clean": "tsx tools/pack/Clean.ts",
     "prune-ids": "tsx tools/pack/PruneIds.ts",
@@ -23,12 +27,12 @@
     "logger": "tsx src/logger.ts",
     "login": "tsx src/login.ts",
     "prepare": "husky",
-    "quickstart": "tsx src/app.ts",
-    "setup": "npm install && tsx src/setup.ts",
+    "quickstart": "node --import tsx src/app.ts",
+    "setup": "npm install && node --import tsx src/setup.ts",
     "sqlite:migrate": "prisma migrate deploy --schema prisma/singleworld/schema.prisma",
     "sqlite:reset": "prisma migrate reset --force --schema prisma/singleworld/schema.prisma",
     "sqlite:schema": "prisma migrate dev --schema prisma/singleworld/schema.prisma",
-    "start": "npm install && tsx src/app.ts"
+    "start": "npm install && node --import tsx src/app.ts"
   },
   "lint-staged": {
     "*.{js,ts}": [
@@ -37,6 +41,7 @@
     ]
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.25.0",
     "@fastify/static": "10.1.12",
     "@fastify/view": "12.0.0",
     "@fastify/websocket": "11.3.0",

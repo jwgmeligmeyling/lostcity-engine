@@ -43,6 +43,11 @@ if (Environment.easyStartup) {
 
 await World.start();
 
+if (Environment.bots.enabled) {
+    const { default: BotManager } = await import('#/bots/BotManager.js');
+    new BotManager().open();
+}
+
 try {
     const tcpServer = new TcpServer();
     await tcpServer.start();
@@ -72,6 +77,8 @@ function safeExit() {
 
 process.on('SIGINT', safeExit);
 process.on('SIGTERM', safeExit);
+// somebody closed the window that we run in
+process.on('SIGHUP', safeExit);
 
 process.on('uncaughtException', function (err) {
     printException('Uncaught exception', err);

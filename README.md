@@ -32,6 +32,16 @@ This opens a page where you configure your world. Press **Save and start world**
 
 Next time, run `npm start` to start the world with the same settings. To change them, open [http://localhost:8898/setup](http://localhost:8898/setup) while the world is running, then restart it. Settings are kept in `data/config/world.json`.
 
+### Computer players
+
+The world is full of players that are run by the engine. They skill, fight, trade and chat like everybody else and can team up with you, with a language model of your choice as their mind. The setup page has a section to switch them on or off and to choose a model, for example one that runs on your own computer with [Ollama](https://ollama.com):
+
+```sh
+ollama pull qwen3:4b-instruct
+```
+
+[Read more about them in src/bots.](src/bots/README.md)
+
 ### Client
 
 [Client-Java](https://github.com/LostCityRS/Client-Java) is available for all versions. This is a research project to decompile and understand the original code. It has minor fixes for OS and Java compatibility.

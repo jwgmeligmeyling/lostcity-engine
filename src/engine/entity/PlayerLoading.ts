@@ -26,12 +26,12 @@ export class PlayerLoading {
         return crc === Packet.getcrc(sav.data, 0, sav.data.length - 4);
     }
 
-    static load(name: string, sav: Packet, client: ClientSocket | null) {
+    static load(name: string, sav: Packet, client: ClientSocket | null, Type: typeof NetworkPlayer = NetworkPlayer) {
         const hash64 = toBase37(name); // username or email.
         const name37 = toBase37(name); // always username.
         const safeName = fromBase37(name37); // always safe username.
 
-        const player = client ? new NetworkPlayer(safeName, name37, hash64, client) : new Player(safeName, name37, hash64);
+        const player = client ? new Type(safeName, name37, hash64, client) : new Player(safeName, name37, hash64);
 
         player.lastConnected = World.currentTick;
         player.lastResponse = World.currentTick;

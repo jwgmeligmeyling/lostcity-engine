@@ -10,6 +10,7 @@ import forge from 'node-forge';
 import { TTLCache } from '@isaacs/ttlcache';
 
 // lostcity
+import type BotManager from '#/bots/BotManager.js';
 import CategoryType from '#/cache/config/CategoryType.js';
 import Component from '#/cache/config/Component.js';
 import DbRowType from '#/cache/config/DbRowType.js';
@@ -178,6 +179,9 @@ class World {
     sessionLogs: SessionLog[] = [];
     wealthTransactionGroup: Map<string, WealthTransactionEvent> = new Map();
     wealthTransactions: WealthTransactionEvent[] = [];
+
+    /** The computer controlled players, if there are any. */
+    bots: BotManager | null = null;
 
     loginAddressAttempts: TTLCache<string, number> = new TTLCache({ ttl: 60000 });
     loginDeviceAttempts: TTLCache<string, number> = new TTLCache({ ttl: 15000 });
@@ -527,6 +531,9 @@ class World {
 
             printError('Removing all players...');
 
+            // so that whoever is in the middle of something can go on with that afterwards
+            this.shutdownTick = this.currentTick;
+
             for (const player of this.playerLoop.all()) {
                 this.removePlayer(player);
             }
@@ -534,9 +541,27 @@ class World {
             // TODO inform Friends server that the world has gone offline
 
             printError('All players removed.');
+            this.abandon();
+        }
+    }
+
+    /** Closes the server after a crash, once the login server has saved everybody. */
+    private abandon(): void {
+        for (const [username, { save }] of this.logoutRequests) {
+            this.loginThread.postMessage({ type: 'player_logout', username, save });
+        }
+
+        const deadline = Date.now() + 10000;
+        const close = () => {
+            if (this.logoutRequests.size > 0 && Date.now() < deadline) {
+                setTimeout(close, 50);
+                return;
+            }
+
             printError('Closing the server.');
             process.exit(1);
-        }
+        };
+        close();
     }
 
     // - world queue
@@ -820,6 +845,7 @@ class World {
 
     private processLogins(): void {
         const start: number = Date.now();
+        this.bots?.tick();
         player: for (const player of this.newPlayers) {
             // prevent logging in if a player save is being flushed
             if (this.logoutRequests.has(player.username)) {
@@ -959,12 +985,16 @@ class World {
                 player.write(new UpdateRebootTimer(this.shutdownTick - this.currentTick));
             }
 
-            this.friendThread.postMessage({
-                type: 'player_login',
-                username: player.username,
-                chatModePrivate: player.privateChat,
-                staffLvl: player.staffModLevel
-            });
+            this.bots?.switchboard.login(player);
+
+            if (!this.bots?.owns(player.username)) {
+                this.friendThread.postMessage({
+                    type: 'player_login',
+                    username: player.username,
+                    chatModePrivate: player.privateChat,
+                    staffLvl: player.staffModLevel
+                });
+            }
         }
         this.newPlayers.clear();
         this.cycleStats[WorldStat.LOGIN] = Date.now() - start;
@@ -1296,12 +1326,20 @@ class World {
 
     private savePlayers(): void {
         for (const player of this.playerLoop.all()) {
-            this.loginThread.postMessage({
-                type: 'player_autosave',
-                username: player.username,
-                save: player.save()
-            });
+            this.savePlayer(player);
         }
+    }
+
+    savePlayer(player: Player): void {
+        if (this.bots?.save(player)) {
+            return;
+        }
+
+        this.loginThread.postMessage({
+            type: 'player_autosave',
+            username: player.username,
+            save: player.save()
+        });
     }
 
     enqueueScript(script: ScriptState, delay: number = 0): void {
@@ -1607,6 +1645,10 @@ class World {
     // ----
 
     addFriend(player: Player, targetUsername37: bigint) {
+        if (this.bots?.switchboard.addFriend(player, targetUsername37)) {
+            return;
+        }
+
         this.friendThread.postMessage({
             type: 'player_friendslist_add',
             username: player.username,
@@ -1615,6 +1657,10 @@ class World {
     }
 
     removeFriend(player: Player, targetUsername37: bigint) {
+        if (this.bots?.switchboard.removeFriend(player, targetUsername37)) {
+            return;
+        }
+
         this.friendThread.postMessage({
             type: 'player_friendslist_remove',
             username: player.username,
@@ -1623,6 +1669,10 @@ class World {
     }
 
     addIgnore(player: Player, targetUsername37: bigint) {
+        if (this.bots?.switchboard.addIgnore(player, targetUsername37)) {
+            return;
+        }
+
         this.friendThread.postMessage({
             type: 'player_ignorelist_add',
             username: player.username,
@@ -1631,6 +1681,10 @@ class World {
     }
 
     removeIgnore(player: Player, targetUsername37: bigint) {
+        if (this.bots?.switchboard.removeIgnore(player, targetUsername37)) {
+            return;
+        }
+
         this.friendThread.postMessage({
             type: 'player_ignorelist_remove',
             username: player.username,
@@ -1639,6 +1693,7 @@ class World {
     }
 
     sendPrivateChatModeToFriendsServer(player: Player): void {
+        this.bots?.switchboard.chatMode(player);
         this.friendThread.postMessage({
             type: 'player_chat_setmode',
             username: player.username,
@@ -1677,11 +1732,14 @@ class World {
 
         player.addSessionLog(LoggerEventType.MODERATOR, 'Logged out');
         this.flushPlayer(player);
+        this.bots?.switchboard.logout(player);
 
-        this.friendThread.postMessage({
-            type: 'player_logout',
-            username: player.username
-        });
+        if (!this.bots?.owns(player.username)) {
+            this.friendThread.postMessage({
+                type: 'player_logout',
+                username: player.username
+            });
+        }
     }
 
     // let the login server know this player can log in elsewhere, do not update save file
@@ -1701,6 +1759,10 @@ class World {
     }
 
     sendPrivateMessage(player: Player, targetUsername37: bigint, message: string): void {
+        if (this.bots?.switchboard.message(player, targetUsername37, message)) {
+            return;
+        }
+
         this.friendThread.postMessage({
             type: 'private_message',
             username: player.username,
@@ -1962,6 +2024,22 @@ class World {
                 return;
             }
 
+            if (this.bots?.owns(msg.username)) {
+                // when names are registered at the first login, one without a save was still free until now
+                const isTheirs = msg.save !== null || Environment.website.registration;
+                if (isTheirs) {
+                    this.bots.makeWayFor(msg.username);
+                }
+                // already logged in, or invalid username or password
+                client.send(Uint8Array.from([isTheirs ? 5 : 3]));
+                client.close();
+                this.loginThread.postMessage({
+                    type: 'player_force_logout',
+                    username: msg.username
+                });
+                return;
+            }
+
             const { username, lowMemory, reconnecting, staffmodlevel, muted_until, members, messageCount } = msg;
             const save = msg.save ?? new Uint8Array();
 
@@ -2067,7 +2145,7 @@ class World {
                 }
 
                 const ignored: bigint[] = data.ignored.map((i: string) => BigInt(i));
-                player.write(new UpdateIgnoreList(ignored));
+                player.write(new UpdateIgnoreList(this.bots?.switchboard.completeIgnoreList(player, ignored) ?? ignored));
             } else if (opcode == FriendsServerOpcodes.PRIVATE_MESSAGE) {
                 // username37: username.toString(),
                 // targetUsername37: target.toString(),
@@ -2308,7 +2386,8 @@ class World {
                 return;
             }
 
-            if (this.getTotalPlayers() > Environment.node.maxConnected) {
+            // nobody is connected on behalf of a computer controlled player
+            if (this.getTotalPlayers() - (this.bots?.bots.length ?? 0) > Environment.node.maxConnected) {
                 client.send(Uint8Array.from([7]));
                 client.close();
                 return;
@@ -2322,6 +2401,14 @@ class World {
             }
 
             const safeName = toSafeName(username);
+
+            // a login server knows better than we do which names belong to humans
+            if (this.bots?.owns(safeName) && !Environment.login.enabled) {
+                // somebody else's account: invalid username or password
+                client.send(Uint8Array.from([3]));
+                client.close();
+                return;
+            }
 
             this.loginRequests.set(client.uuid, client);
             this.loginThread.postMessage({
@@ -2447,6 +2534,10 @@ class World {
     }
 
     flushPlayer(player: Player) {
+        if (this.bots?.save(player)) {
+            return;
+        }
+
         const save = player.save();
 
         this.logoutRequests.set(player.username, {

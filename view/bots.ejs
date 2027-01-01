@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Computer Players</title>
+    <style>
+        :root { color-scheme: dark; }
+        body { margin: 0; padding: 24px; background: #1b1d19; color: #e6e3d5; font: 15px/1.5 system-ui, sans-serif; }
+        h1 { margin: 0 0 4px; color: #ede0bb; font-size: 1.5rem; }
+        p { margin: 0 0 16px; color: #a3aa9e; }
+        .table { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th { color: #a3aa9e; font-weight: 600; text-align: left; }
+        th, td { padding: 6px 12px 6px 0; border-bottom: 1px solid #41473e; vertical-align: top; }
+        td:nth-child(2) { font-variant-numeric: tabular-nums; }
+        summary { cursor: pointer; }
+        ul { margin: 6px 0 0; padding-left: 18px; color: #a3aa9e; }
+    </style>
+</head>
+<body>
+    <h1>Computer players</h1>
+    <p id="summary" role="status"></p>
+    <div class="table">
+        <table>
+            <thead><tr><th>Name</th><th>Level</th><th>Place</th><th>Doing</th><th>Team</th><th>Goal</th></tr></thead>
+            <tbody id="players"></tbody>
+        </table>
+    </div>
+    <script>
+        const open = new Set();
+
+        function cell(...content) {
+            const td = document.createElement('td');
+            td.append(...content);
+            return td;
+        }
+
+        function row(player) {
+            const details = document.createElement('details');
+            const summary = document.createElement('summary');
+            const list = document.createElement('ul');
+            summary.textContent = player.name;
+            list.append(...player.lately.map(line => Object.assign(document.createElement('li'), { textContent: line })));
+            details.append(summary, list);
+            details.open = open.has(player.name);
+            details.addEventListener('toggle', () => (details.open ? open.add(player.name) : open.delete(player.name)));
+
+            const tr = document.createElement('tr');
+            const doing = player.busyWith ? `${player.doing} (${player.busyWith})` : player.doing;
+            tr.append(cell(details), cell(player.level), cell(player.place), cell(doing), cell(player.team.join(', ')), cell(player.goal ?? ''));
+            return tr;
+        }
+
+        async function refresh() {
+            try {
+                const data = await (await fetch('/bots/status')).json();
+                document.getElementById('summary').textContent = `${data.online} of ${data.target} online. ` + (data.model ? `${data.model}${data.thinking ? '' : ' (not available)'}: ${data.summary}.` : 'They have no language model, so they do not talk.');
+                document.getElementById('players').replaceChildren(...data.players.sort((a, b) => a.name.localeCompare(b.name)).map(row));
+            } catch {
+                document.getElementById('summary').textContent = 'The world is not running.';
+            }
+            setTimeout(refresh, 5000);
+        }
+
+        refresh();
+    </script>
+</body>
+</html>

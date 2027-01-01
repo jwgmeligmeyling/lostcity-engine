@@ -6,6 +6,7 @@ import path from 'path';
 import type { FastifyInstance } from 'fastify';
 import { createConnection } from 'mysql2/promise';
 
+import { hideApiKey, listLanguageModels, restoreApiKey, testLanguageModel } from '#/server/setup/LanguageModel.js';
 import { printInfo } from '#/util/Logger.js';
 import { createDefaultWorldConfig, getDatabaseUrl, loadWorldConfig, normalizeWorldConfig, saveWorldConfig, validateWorldConfig, type WorldConfig } from '#/util/WorldConfig.js';
 
@@ -13,6 +14,8 @@ export interface SetupOptions {
     running: boolean;
     startError?: string;
     onStart?: () => void;
+    /** Keeps the players of a running world away from the language model for so many milliseconds. */
+    holdThoughts?: (milliseconds: number) => void;
 }
 
 function getLanAddresses(): string[] {
@@ -91,7 +94,7 @@ export async function setupRoutes(fastify: FastifyInstance, options: SetupOption
 
     fastify.get('/setup/config', async () => {
         return {
-            config: loadWorldConfig(),
+            config: hideApiKey(loadWorldConfig()),
             defaults: createDefaultWorldConfig(),
             addresses: getLanAddresses(),
             running: options.running,
@@ -100,7 +103,7 @@ export async function setupRoutes(fastify: FastifyInstance, options: SetupOption
     });
 
     fastify.put('/setup/config', async (req, reply) => {
-        const config = normalizeWorldConfig(req.body);
+        const config = restoreApiKey(normalizeWorldConfig(req.body));
         const errors = validateWorldConfig(config);
 
         if (Object.keys(errors).length > 0) {
@@ -119,11 +122,19 @@ export async function setupRoutes(fastify: FastifyInstance, options: SetupOption
         }
 
         saveWorldConfig(config);
-        return { config };
+        return { config: hideApiKey(config) };
     });
 
     fastify.post('/setup/test-database', async req => {
         return testDatabase(normalizeWorldConfig({ db: req.body }).db);
+    });
+
+    fastify.post('/setup/test-llm', async req => {
+        return testLanguageModel(restoreApiKey(normalizeWorldConfig({ bots: { llm: req.body } })).bots.llm, options.holdThoughts);
+    });
+
+    fastify.post('/setup/llm-models', async req => {
+        return listLanguageModels(restoreApiKey(normalizeWorldConfig({ bots: { llm: req.body } })).bots.llm);
     });
 
     fastify.post('/setup/start', async (_req, reply) => {
