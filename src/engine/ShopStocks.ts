@@ -16,7 +16,7 @@ interface ShopStock {
  * the shops people have open rather than players x shops.
  */
 export class ShopStocks {
-    private static readonly UNLISTED_RATE: number = 100; // 1m per item the shop doesn't normally sell
+    private static readonly SOLD_RATE: number = 100; // 1m for what players sell to a general store
     private static readonly PRUNE_RATE: number = 1000; // 10m
 
     private readonly stocks: Map<string, Map<number, ShopStock>> = new Map();
@@ -93,16 +93,16 @@ export class ShopStocks {
                 continue;
             }
 
-            // Items a general store doesn't list were sold by the player, and drain away
             const normal = type.stockcount?.[slot];
-            if (normal === undefined && !type.allstock) {
-                continue;
+            const target = normal ?? 0;
+            let rate = type.stockrate?.[slot] || Infinity; // 0 never restocks
+            if (type.allstock && target === 0) {
+                // what a general store normally has none of was sold by the player, and drains away
+                rate = Math.min(rate, ShopStocks.SOLD_RATE);
             }
 
-            const target = normal ?? 0;
-            const rate = type.stockrate?.[slot] ?? ShopStocks.UNLISTED_RATE;
             const steps = Math.floor(tick / rate) - Math.floor(settledTick / rate);
-            if (!(steps > 0)) {
+            if (steps <= 0) {
                 continue; // not due yet
             }
 
