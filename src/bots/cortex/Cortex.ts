@@ -109,6 +109,9 @@ function inherit(heir: Reason, reason: Reason): void {
     }
 }
 
+/** Whether it is fine to say nothing at all about something that happened. */
+const isRemark = ({ answer, overheard, only, options }: Reason): boolean => answer === 'optional' && !overheard && !only && !options;
+
 /** Whether there is only room for one of these: everything makes way for people, but not one of them for another. */
 const areRivals = (one: Reason, other: Reason): boolean => one.about === other.about || Math.min(one.urgency, other.urgency) < Urgency.HUMAN - 1;
 
@@ -354,6 +357,9 @@ export default class Cortex implements Faculty {
             from: now + delay,
             expires: now + patience
         };
+        if (this.isReserved && this.isUncalledFor(reason)) {
+            return;
+        }
         if (this.isUnasked(reason) && this.isIgnored) {
             return;
         }
@@ -371,8 +377,18 @@ export default class Cortex implements Faculty {
     }
 
     /** Whether nobody is waiting to hear what we think of something. */
-    private isUnasked({ answer, urgency, overheard, only, options }: Reason): boolean {
-        return answer === 'optional' && urgency < Urgency.HUMAN - 1 && !overheard && !only && !options;
+    private isUnasked(reason: Reason): boolean {
+        return isRemark(reason) && reason.urgency < Urgency.HUMAN - 1;
+    }
+
+    /** Whether nobody did anything that we are responding to, like trading with us. People who we are teamed up with do want to know what is going on. */
+    private isUncalledFor(reason: Reason): boolean {
+        return isRemark(reason) && (this.isUnasked(reason) || reason.about === null) && !this.bot.party.hasHuman;
+    }
+
+    /** Whether we only speak when spoken to. */
+    get isReserved(): boolean {
+        return this.talkativeness === 0;
     }
 
     /** Whether people have had enough of us for a while: we just said something out of the blue, or did so a few times and nobody cared. */
@@ -438,7 +454,7 @@ export default class Cortex implements Faculty {
                 const skill = PlayerStatNameMap.get(stimulus.stat)?.toLowerCase() ?? 'a skill';
                 journal.add(`you reached level ${stimulus.level} ${skill}!`);
                 bot.memory.record(`reached ${stimulus.level} ${skill}`);
-                if (this.hasAudience && bot.chance(0.3 + bot.persona.chatty * 0.5)) {
+                if (this.hasAudience && bot.chance((0.3 + bot.persona.chatty * 0.5) * this.talkativeness)) {
                     this.ponder(`You just reached level ${stimulus.level} ${skill}.`, Urgency.BANTER, { delay: 2 });
                 }
                 break;

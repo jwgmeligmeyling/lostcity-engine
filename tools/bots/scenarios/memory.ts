@@ -622,6 +622,7 @@ const scenarios: Scenario[] = [
             for (const [username, account] of accounts) {
                 account.awayUntil = username === 'early_earl' ? 0 : Date.now();
             }
+            lab.manager['rosterDirty'] = true;
             lab.manager['saveRoster']();
             await lab.restart(1, 2);
             assert.deepEqual([...lab.manager['expected'], ...lab.manager.bots.map(({ player }) => player.username)].sort(), ['early_earl', 'last_liam']);

@@ -45,6 +45,8 @@ const EVENING = 6000;
 interface Trail extends Place {
     name: string;
     movedAt: number;
+    /** When we went on without them, after waiting for a while. */
+    leftAt: number;
     /** Last sign of life: walking, fighting, working, talking. */
     aliveAt: number;
     seenAt: number;
@@ -518,7 +520,7 @@ export default class Party implements Faculty {
         const now = World.currentTick;
         for (const { username, name, human } of context.members) {
             Team.unite(username, bot.player.username);
-            this.trails.set(username, { x: -1, z: -1, level: 0, name, movedAt: now, aliveAt: now, seenAt: now, goneAt: now, patience: PATIENCE.serverDown, down: false, human });
+            this.trails.set(username, { x: -1, z: -1, level: 0, name, movedAt: now, leftAt: now, aliveAt: now, seenAt: now, goneAt: now, patience: PATIENCE.serverDown, down: false, human });
         }
         this.leader = context.leader;
         this.joins = context.joins;
@@ -626,7 +628,20 @@ export default class Party implements Faculty {
         }
         for (const username of this.members) {
             const player = this.find(username);
-            const trail = this.trails.get(username) ?? { x: -1, z: -1, level: 0, name: this.nameOf(username), movedAt: now, aliveAt: now, seenAt: now, goneAt: -1, patience: PATIENCE.loggedOut, down: false, human: this.isHumanName(username) };
+            const trail = this.trails.get(username) ?? {
+                x: -1,
+                z: -1,
+                level: 0,
+                name: this.nameOf(username),
+                movedAt: now,
+                leftAt: now,
+                aliveAt: now,
+                seenAt: now,
+                goneAt: -1,
+                patience: PATIENCE.loggedOut,
+                down: false,
+                human: this.isHumanName(username)
+            };
             this.trails.set(username, trail);
             if (!player) {
                 this.miss(username, trail);
@@ -1381,6 +1396,16 @@ export default class Party implements Faculty {
         }
     }
 
+    /** Whoever catches up is worth waiting for the next time as well. Somebody who stays where they are has something else to do. */
+    private *waitUntil(near: () => boolean, username: string, trail: Trail): Flow<void> {
+        this.bot.hands.stop();
+        yield* until(near, 60);
+        trail.leftAt = World.currentTick;
+        if (near()) {
+            this.remarks.set(`wait ${username}`, World.currentTick + 10);
+        }
+    }
+
     /** Humans who come along with us need to be able to keep up. */
     private waitForOthers(): void {
         const { bot } = this;
@@ -1417,16 +1442,14 @@ export default class Party implements Faculty {
             }
             const near = () => bot.eyes.sees(player) && bot.eyes.distanceTo(player) <= 4;
             const waited = this.remarks.get(`wait ${username}`) ?? -1;
-            if (bot.legs.isTravelling && now > waited && bot.eyes.distanceTo(player) > 8 && !isInCombat(bot)) {
+            const isComing = trail.movedAt > trail.leftAt && !bot.eyes.sees(player);
+            if (bot.legs.isTravelling && (now > waited || isComing) && bot.eyes.distanceTo(player) > 8 && !isInCombat(bot)) {
                 this.remarks.set(`wait ${username}`, now + 100);
                 bot.mind.interrupt({
                     name: WAITING,
                     priority: Priority.PARTY,
                     ttl: 3,
-                    *flow() {
-                        bot.hands.stop();
-                        yield* until(near, 60);
-                    }
+                    flow: () => this.waitUntil(near, username, trail)
                 });
                 return;
             }

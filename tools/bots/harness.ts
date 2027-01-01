@@ -16,7 +16,7 @@ const { default: World } = await import('#/engine/World.js');
 const { default: BotManager } = await import('#/bots/BotManager.js');
 const { default: Bot } = await import('#/bots/Bot.js');
 const { clock, TICK } = await import('#/bots/clock.js');
-const { invId, objId } = await import('#/bots/ids.js');
+const { invId, objId, varpId } = await import('#/bots/ids.js');
 const { default: ObjType } = await import('#/cache/config/ObjType.js');
 const { default: PathingEntity } = await import('#/engine/entity/PathingEntity.js');
 const { PlayerStatMap } = await import('#/engine/entity/PlayerStat.js');
@@ -40,7 +40,7 @@ export interface Setup {
     persona?: Partial<Persona>;
     /** x, z, level */
     at?: [number, number, number?];
-    /** Levels by skill name. */
+    /** Levels by skill name. The others stay what they are, and everybody has a past. See {@link NEWCOMER}. */
     stats?: Record<string, number>;
     /** Replaces what the account starts with. Items are 'debug_name' or 'debug_name:count'. */
     inv?: string[];
@@ -57,6 +57,9 @@ export interface Setup {
     /** Lets random events happen. */
     events?: boolean;
 }
+
+/** Somebody who has just left Tutorial Island: combat level 3. */
+export const NEWCOMER = { attack: 1, strength: 1, defence: 1, hitpoints: 10, ranged: 1, prayer: 1, magic: 1 };
 
 /** A situation to play out, see `check.ts`. Throws when things do not go as they should. */
 export interface Scenario {
@@ -158,6 +161,7 @@ export class Lab {
         }
         // every scenario starts from scratch, whatever this one was doing in the last
         bot.memory.context = null;
+        bot.player.setVar(varpId('option_nodef'), 0);
         return this.letIn(bot, setup);
     }
 

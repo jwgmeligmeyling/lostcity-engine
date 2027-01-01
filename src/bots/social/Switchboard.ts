@@ -169,10 +169,13 @@ export default class Switchboard {
         return true;
     }
 
-    /** Completes the ignore list that the friend server has of somebody with the bots on it. A client only knows the last list it got. */
+    /**
+     * Completes the ignore list that the friend server has of somebody with the bots on it, as far as there is room for them.
+     * A client only knows the last list it got, so whoever is left out can be heard again.
+     */
     completeIgnoreList({ username }: Player, others: bigint[]): bigint[] {
         const bots = this.lists.get(username)?.ignored.filter(name => this.isBot(name)) ?? [];
-        return [...bots.map(toBase37), ...others].slice(0, Switchboard.MAX_IGNORED);
+        return [...others, ...bots.map(toBase37)].slice(0, Switchboard.MAX_IGNORED);
     }
 
     removeIgnore(player: Player, target37: bigint): boolean {

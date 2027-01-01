@@ -6,6 +6,7 @@ import { TICK } from '#/bots/clock.js';
 import { describeSituation } from '#/bots/cortex/situation.js';
 import { locId, npcDebugName, npcName, objId, varpId } from '#/bots/ids.js';
 import type { ToolCall } from '#/bots/llm/Model.js';
+import { valueOf } from '#/bots/lore/prices.js';
 import { Priority } from '#/bots/nervous/Mind.js';
 import { Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { fightPlayer, isDown, opponentOf, threat } from '#/bots/party/assist.js';
@@ -135,7 +136,8 @@ const scenarios: Scenario[] = [
             await lab.expect('the human upstairs', () => human.player.level === 2, 120);
             await lab.expect('the bot next to them', () => apart(bot, human) <= 3, 60);
             walk(human, 3171, 3296);
-            await lab.expect('the human outside', () => human.player.level === 0 && human.player.z < 3299, 120);
+            // around the fence
+            await lab.expect('the human outside', () => human.player.level === 0 && human.eyes.distanceTo({ x: 3171, z: 3296 }) <= 1, 120);
             await lab.expect('the bot there as well', () => apart(bot, human) <= 3, 60);
             // and does not stand on top of them
             await lab.run(20);
@@ -855,7 +857,7 @@ const scenarios: Scenario[] = [
             });
             let widest = 0;
             await lab.expect('both in Varrock', () => (widest = Math.max(widest, apart(bot, human))) && bot.player.z > 3400 && human.player.z > 3395, 600);
-            assert(widest < 30, `the bot ran off, ${widest} tiles`);
+            assert(widest <= 20, `the bot ran off, ${widest} tiles`);
             assert(bot.party.isMember(human.player));
             assert(read.length > 0);
         }
@@ -942,19 +944,79 @@ const scenarios: Scenario[] = [
             await gather(lab, human, bot);
             bot.party.gained(objId('coins'), 5000);
             order(human, 'train', () => train(human, ['cow', 'cow2', 'cow3']));
-            await lab.expect('the bot to fight', () => opponentOf(bot.player) !== null, 100);
-            human.mouth.say('please trade me for my share of the loot');
-            await lab.expect('the bot to agree', () => bot.mouth.recent.includes('sure here u go'), 60);
-            const outcome: { result?: string } = {};
+            // nobody can hear somebody who ran after a cow at the other end of the field
+            await lab.expect('the bot to fight close by', () => opponentOf(bot.player) !== null && human.eyes.distanceTo(bot.player) <= 8, 200);
             human.mind.cancel('train');
+            const isHeard = async () => {
+                human.mouth.say('please trade me for my share of the loot');
+                return lab.until(() => bot.mouth.recent.includes('sure here u go'), 40);
+            };
+            // the bot may have just run after a cow itself
+            assert((await isHeard()) || (await isHeard()), 'the bot does not agree');
+            const outcome: { result?: string } = {};
             order(human, 'trading', function* () {
                 // a cow can get in between
                 while (outcome.result !== 'done') {
                     outcome.result = yield* trade(human, bot.player, { give: [], fair: theirs => theirs.length > 0, patience: 100 });
+                    yield* rest(1);
                 }
             });
             await lab.expect('the share to change hands', () => outcome.result === 'done', 300);
-            assert(human.pack.count(objId('coins')) >= 2400, `got ${human.pack.count(objId('coins'))} coins`);
+            // a cowhide that somebody picked up on the way is a part of it
+            const got = valueOf(human.pack.items());
+            assert(got >= 2400, `got something worth ${got} coins`);
+        })
+    },
+    {
+        name: 'party: says what keeps closing the trade window where it can not help',
+        run: amongMonsters(async lab => {
+            const read = respond(lab, [
+                [/keeps attacking Grandpa Axe/, () => [say('kill that cow first lol')]],
+                [/share of the loot|answer to the trade request/, () => [call('trade', { player: HUMAN, give: 'share' })]],
+                [/come with me/, teamUp]
+            ]);
+            const human = await spawnHuman(lab, { at: [3259, 3270], worn: IRON });
+            pacify(human);
+            // cows do not leave their own patch of grass
+            const cow = human.eyes.nearest(human.eyes.npcs(npc => npcName(npc.type) === 'Cow' && human.eyes.isAlive(npc) && human.eyes.canSee(npc)))!;
+            human.player.teleJump(cow.startX, cow.startZ, 0);
+            const bot = await spawnFriend(lab, { name: 'Honest Hal', at: [cow.startX, cow.startZ], worn: IRON, inv: ['coins:5000'] });
+            await gather(lab, human, bot);
+            bot.party.gained(objId('coins'), 5000);
+            // one that hardly ever misses, and lives long enough to make its point
+            cow.levels[NpcStat.ATTACK] = cow.levels[NpcStat.STRENGTH] = 250;
+            cow.levels[NpcStat.HITPOINTS] = 60;
+            const isHit = () => {
+                const { levels } = human.player;
+                const before = levels[PlayerStat.HITPOINTS];
+                levels[PlayerStat.HITPOINTS] = 40;
+                if (cow.target !== human.player || human.eyes.distanceTo(cow) > 1) {
+                    cow.teleJump(human.player.x, human.player.z + 1, human.player.level);
+                    cow.setInteraction(Interaction.SCRIPT, human.player, NpcMode.OPPLAYER2);
+                }
+                return before < 40;
+            };
+            await lab.expect('the cow to hit the human', isHit, 100);
+            human.mouth.say('please trade me for my share of the loot');
+            const outcome: { result?: string } = {};
+            let hitsBack = false;
+            order(human, 'trading', function* () {
+                while (outcome.result !== 'done') {
+                    if (hitsBack && human.eyes.isAlive(cow)) {
+                        yield* fight(human, cow);
+                    }
+                    outcome.result = yield* trade(human, bot.player, { give: [], fair: theirs => hitsBack && theirs.length > 0, patience: 60 });
+                    yield* rest(1);
+                }
+            });
+            await lab.expect('the bot to say so', () => [isHit(), bot.mouth.recent.includes('kill that cow first lol')][1], 150);
+            const text = read.join('\n');
+            assert(text.includes('one against one'), text);
+            assert(!text.includes('Grandpa Axe closed the trade window'), text);
+            cow.levels[NpcStat.ATTACK] = cow.levels[NpcStat.STRENGTH] = 1;
+            cow.levels[NpcStat.HITPOINTS] = 8;
+            hitsBack = true;
+            await lab.expect('the share to change hands', () => outcome.result === 'done', 300);
         })
     },
     {
@@ -976,6 +1038,7 @@ const scenarios: Scenario[] = [
             order(human, 'trading', function* () {
                 while (outcome.result !== 'done') {
                     outcome.result = yield* trade(human, bot.player, { give: [], fair: theirs => isOver && theirs.length > 0, patience: 60 });
+                    yield* rest(1);
                 }
             });
             await lab.expect('them to sit down', () => human.hands.isOpen('trademain') && bot.hands.isOpen('trademain'), 40);

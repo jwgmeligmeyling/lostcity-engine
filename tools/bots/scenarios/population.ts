@@ -406,6 +406,11 @@ const scenarios: Scenario[] = [
                 Environment.friend.enabled = false;
             }
             check(lists.length === 1 && lists[0].map(fromBase37).sort().join() === 'early_bird,zezima', `the client got ${JSON.stringify(lists.map(names => names.map(fromBase37)))}`);
+
+            // a client has room for a hundred names, and only the bots on the list can be left out without somebody getting through
+            const full = Array.from({ length: 100 }, (_, i) => toBase37(`pest_${i}`));
+            check(switchboard.completeIgnoreList(human.player, full).join() === full.join(), 'somebody on a full list was left out to make room for a bot');
+            check(switchboard.completeIgnoreList(human.player, full.slice(1)).map(fromBase37).at(-1) === 'early_bird', 'there was room for one more');
         }
     },
     {

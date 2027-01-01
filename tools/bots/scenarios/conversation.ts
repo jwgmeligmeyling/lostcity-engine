@@ -12,8 +12,10 @@ import { describeMonsters } from '#/bots/lore/danger.js';
 import { rest, until } from '#/bots/nervous/Flow.js';
 import { trade, tradePartner } from '#/bots/skills/trade.js';
 import { CoordGrid } from '#/engine/CoordGrid.js';
+import { PlayerStat } from '#/engine/entity/PlayerStat.js';
 import World from '#/engine/World.js';
-import { type Lab, type Scenario, type Setup } from '#tools/bots/harness.js';
+import Environment from '#/util/Environment.js';
+import { type Lab, NEWCOMER, type Scenario, type Setup } from '#tools/bots/harness.js';
 
 /*
  * What it is like for a new player to talk to somebody who is busy: do they notice, do they answer, does it make sense,
@@ -24,7 +26,7 @@ const HUMAN = 'Grandpa Axe';
 const GOBLINS: [number, number] = [3250, 3240];
 const STRONG = { attack: 45, strength: 45, defence: 40, hitpoints: 45 };
 
-const spawnNewcomer = (lab: Lab, setup: Setup = {}) => lab.spawn({ name: HUMAN, puppet: true, stats: {}, inv: [], worn: [], bank: [], at: [GOBLINS[0] + 1, GOBLINS[1]], ...setup });
+const spawnNewcomer = (lab: Lab, setup: Setup = {}) => lab.spawn({ name: HUMAN, puppet: true, stats: NEWCOMER, inv: [], worn: [], bank: [], at: [GOBLINS[0] + 1, GOBLINS[1]], ...setup });
 const spawnFighter = (lab: Lab, setup: Setup = {}) =>
     lab.spawn({ name: 'Mithblade9', archetype: 'fighter', stats: STRONG, inv: ['lobster:5'], worn: ['adamant_scimitar', 'mithril_chainbody', 'mithril_platelegs'], bank: [], at: GOBLINS, activity: 'hanging out', ...setup });
 
@@ -403,6 +405,66 @@ const scenarios: Scenario[] = [
                 read.at(-1)!.talk!.some(({ mine, text }) => mine && text === 'yo wats up'),
                 JSON.stringify(read.at(-1)!.talk)
             );
+        }
+    },
+    {
+        name: 'conversation: whoever only speaks when spoken to has no remarks to make',
+        run: async lab => {
+            // the last one is about a fight with a human, which is as urgent as an answer to one
+            const happenings: [RegExp, string, (bot: BotType) => void][] = [
+                [/reached level 46/, 'finally, 46 attack', bot => bot.cortex.perceive({ kind: 'level', stat: PlayerStat.ATTACK, level: 46 })],
+                [/a nice one/, 'omg a rune scimmy', bot => bot.cortex.ponder('You just got a rune scimitar. That is a nice one.', Urgency.BANTER)],
+                [/walks past/, 'look at that cow go', bot => bot.cortex.ponder('A cow walks past. You could say something about that.', Urgency.MUSING)],
+                [/just died/, 'noo my stuff', bot => bot.cortex.perceive({ kind: 'death' })],
+                [/killed Moon Looter/, 'gf moon looter', bot => bot.cortex.ponder('You killed Moon Looter in the wilderness.', Urgency.HUMAN)]
+            ];
+            const asked: string[] = [];
+            lab.tune(({ talk }) => {
+                const text = talk?.at(-1)?.text ?? '';
+                asked.push(text);
+                return happenings.find(([pattern]) => pattern.test(text))?.[1] ?? (/what is new/i.test(text) ? 'not a lot' : '');
+            });
+            const human = await spawnNewcomer(lab);
+            const bot = await spawnFighter(lab, { name: `Silent${World.currentTick}`, persona: { chatty: 1, friendly: 1 }, script: stayPut });
+            bot.chance = () => true;
+            const remarks = async (list: typeof happenings, reaction: string = '') => {
+                const before = bot.mouth.count;
+                for (const [, , happen] of list) {
+                    if (reaction) {
+                        human.mouth.say(reaction);
+                    }
+                    // nobody makes one remark right after the other
+                    await lab.run(60);
+                    happen(bot);
+                    await lab.run(30);
+                }
+                return bot.mouth.recent.slice(bot.mouth.recent.length - (bot.mouth.count - before));
+            };
+            const { chattiness } = Environment.bots;
+            try {
+                Environment.bots.chattiness = 0;
+                assert.deepEqual(await remarks(happenings), []);
+                assert.deepEqual(asked, [], 'thinks about things that it is not going to say');
+                assert(
+                    bot.cortex.journal.recent().some(({ text }) => text.includes('you reached level 46 attack')),
+                    'does not know what happened'
+                );
+                assert.equal(await ask(lab, human, bot, 'what is new'), 'not a lot');
+
+                // friends want to know
+                bot.party.join(human.player);
+                assert.deepEqual(await remarks(happenings.slice(1, 2)), ['omg a rune scimmy']);
+                bot.party.leave();
+
+                // somebody who gets no reaction takes the hint
+                Environment.bots.chattiness = chattiness;
+                const said = await remarks([happenings[0], ...happenings.slice(2)], 'lol');
+                for (const line of ['finally, 46 attack', 'look at that cow go', 'noo my stuff', 'gf moon looter']) {
+                    assert(said.includes(line), `did not say "${line}": ${said.join(' / ')}`);
+                }
+            } finally {
+                Environment.bots.chattiness = chattiness;
+            }
         }
     },
     {

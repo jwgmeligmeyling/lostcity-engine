@@ -6,15 +6,16 @@ import { isHuman } from '#/bots/cortex/people.js';
 import { objId } from '#/bots/ids.js';
 import Lexicon, { Goods } from '#/bots/lore/lexicon.js';
 import { roundPrice, valueOf, worth, writePrice } from '#/bots/lore/prices.js';
+import { withArticle } from '#/bots/life/events/odds.js';
 import { Flow, rest, until } from '#/bots/nervous/Flow.js';
 import { Priority } from '#/bots/nervous/Mind.js';
-import { pursuers } from '#/bots/party/assist.js';
+import { isMulti, nameOf, pursuers } from '#/bots/party/assist.js';
 import { closeBank, deposit, openBank, withdraw } from '#/bots/skills/bank.js';
 import { undress } from '#/bots/skills/gear.js';
 import { presentFor } from '#/bots/skills/kit.js';
 import { Deal, hasAccepted, noteOf, offerOf, plainOf, Stack, tally, trade, tradePartner, TradeResult } from '#/bots/skills/trade.js';
 import ObjType from '#/cache/config/ObjType.js';
-import type Player from '#/engine/entity/Player.js';
+import Player from '#/engine/entity/Player.js';
 import World from '#/engine/World.js';
 
 /** What two people have agreed on, or hope to. */
@@ -387,6 +388,29 @@ const MISHAPS: Record<Exclude<TradeResult, 'done'>, (name: string) => string> = 
     full: name => `the trade with ${name} did not happen, because you have no room in your inventory for all that`
 };
 
+/** Who or what keeps closing the window, written to the bot. */
+function nuisanceOf(bot: Bot, partner: Player): string | null {
+    const [victim] = [partner, bot.player].filter(player => pursuers(bot, player).length > 0);
+    if (!victim) {
+        return null;
+    }
+    const [foe] = pursuers(bot, victim);
+    return `${foe instanceof Player ? foe.displayName : withArticle(nameOf(foe))} keeps attacking ${victim === partner ? partner.displayName : 'you'}, and every hit closes the trade window`;
+}
+
+/** Tells somebody who is too busy with the trade to hit back. When it is up to us to do that there is nothing to say. */
+function warn(bot: Bot, partner: Player): boolean {
+    const [foe] = pursuers(bot, partner);
+    if (!foe || (bot.party.isMember(partner) && isMulti(foe))) {
+        return false;
+    }
+    const text = `${nuisanceOf(bot, partner)}${isMulti(foe) ? '' : '. You can not help them, because it is one against one here'}`;
+    // also when they say something else in the meantime, which goes first
+    bot.cortex.journal.add(text);
+    bot.cortex.ponder(`You want to trade with ${partner.displayName}, but ${text}. Tell them to get rid of it first.`, isHuman(partner) ? Urgency.HUMAN : Urgency.BANTER, { about: partner.displayName });
+    return true;
+}
+
 function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
     const { journal } = bot.cortex;
     const name = partner.displayName;
@@ -396,6 +420,8 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
     const hadToFight = (since: number) => isDisturbed() || Math.max(bot.senses.lastHurt, bot.party.foughtAt) >= since;
 
     let result: TradeResult = 'ignored';
+    let nuisance: string | null = null;
+    let hasWarned = false;
     for (let attempt = 0; attempt < 3; attempt++) {
         if (!carries(bot, session.terms.give) && !(yield* fetchGoods(bot, session.terms.give))) {
             return giveUp(`you could not get ${Lexicon.writeGoods(session.terms.give)} for ${name}`);
@@ -431,13 +457,24 @@ function* dealing(bot: Bot, partner: Player, session: Session): Flow<void> {
             }
         } else if ((result === 'declined' || result === 'ignored') && hadToFight(began)) {
             const closed = World.currentTick;
+            nuisance = nuisanceOf(bot, partner) ?? nuisance;
+            hasWarned ||= warn(bot, partner);
             // when they ask again they want to try, whatever is after us
             yield* until(() => !isDisturbed() || session.askedAt > closed, 60);
         } else if (result !== 'short') {
             break;
         }
     }
-    giveUp(MISHAPS[result](name));
+    if (nuisance === null || result === 'short') {
+        return giveUp(MISHAPS[result](name));
+    }
+    const why = `the trade with ${name} did not happen, because ${nuisance}`;
+    if (hasWarned) {
+        // they know
+        journal.add(why);
+    } else {
+        giveUp(why);
+    }
 }
 
 /** Remembers what was exchanged, and what that says about somebody. */

@@ -25,7 +25,7 @@ Open the setup page (`npm run setup`, or http://localhost:8898/setup while the w
 | Setting | |
 | --- | --- |
 | `count` | How many are online at the same time. There are more accounts than that: they come and go. |
-| `chattiness` | How much they talk, in percent. 0 makes them speak only when spoken to. |
+| `chattiness` | How much they talk, in percent. 0 makes them speak only when spoken to, or when something comes up while they are teamed up with you. |
 | `pvp` | Whether they attack humans in the Wilderness. They always fight back, and help you when somebody attacks you. |
 | `dataDir` | Where their accounts are kept. Delete the folder to start over with new players. |
 | `llm.provider` | `openai` for everything that speaks the Chat Completions protocol (Ollama, LM Studio, llama.cpp, vLLM, OpenAI, OpenRouter, Gemini, Mistral, ...), `anthropic`, or `none`. |

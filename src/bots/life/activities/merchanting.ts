@@ -298,7 +298,7 @@ function* standAround(bot: Bot, session: Session, stall: Stall, market: Spot): F
             yield* bot.legs.goTo(someTile(bot, market), { radius: 1, timeout: 12 });
         }
 
-        if (cortex.hasAudience && !cortex.inConversation && !mouth.isBusy) {
+        if (cortex.hasAudience && !cortex.isReserved && !cortex.inConversation && !mouth.isBusy) {
             if (!stall.advert && now >= nextIdea) {
                 nextIdea = now + 150;
                 shouted = 0;

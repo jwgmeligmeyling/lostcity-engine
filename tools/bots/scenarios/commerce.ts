@@ -12,6 +12,7 @@ import { hasAccepted, plainOf, tally, trade, tradeRequests } from '#/bots/skills
 import type { Stack } from '#/bots/skills/trade.js';
 import { objId } from '#/bots/ids.js';
 import ObjType from '#/cache/config/ObjType.js';
+import Environment from '#/util/Environment.js';
 import type { Lab, Scenario, Setup } from '#tools/bots/harness.js';
 
 const BANK: [number, number] = [3185, 3438];
@@ -490,6 +491,24 @@ const scenarios: Scenario[] = [
             await lab.expect('the same line at least five times', () => bot.mouth.recent.includes('selling yew logs 270 ea') && times.add(bot.mouth.lastSaid).size >= 5, 400);
             assert.equal(ideas, 1);
             assert.equal(journalOf(bot).split('you said: Selling yew logs').length - 1 <= 2, true, journalOf(bot));
+        }
+    },
+    {
+        name: 'commerce: a seller who only speaks when spoken to does not shout',
+        run: async lab => {
+            const { seen } = script(lab, [['keep repeating', call('advertise', { text: 'selling yew logs 270 ea' })]]);
+            const { chattiness } = Environment.bots;
+            Environment.bots.chattiness = 0;
+            try {
+                const bot = await spawn(lab, { name: 'Mithblade9', at: BANK, stats: FIGHTER, bank: ['yew_logs:500'], inv: [], activity: 'merchanting', order: { target: 'selling yew logs', place: 'varrock west bank' } });
+                await spawn(lab, { name: 'Grandpa Axe', at: [BANK[0] - 2, BANK[1]], puppet: true });
+                await lab.expect('something to sell', () => /selling 500 yew logs/.test(bot.life.doing), 300);
+                await lab.run(200);
+                assert.deepEqual(bot.mouth.recent, []);
+                assert.deepEqual(seen, [], 'thinks of a line that it is not going to say');
+            } finally {
+                Environment.bots.chattiness = chattiness;
+            }
         }
     },
     {

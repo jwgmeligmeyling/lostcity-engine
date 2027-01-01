@@ -10,7 +10,7 @@ import { linesIn } from '#/bots/cortex/tools/speech.js';
 import { objId } from '#/bots/ids.js';
 import { messagesOf, readAnswer } from '#/bots/llm/Model.js';
 import { guessCensored } from '#/bots/nervous/Senses.js';
-import type { Scenario } from '#tools/bots/harness.js';
+import { NEWCOMER, type Scenario } from '#tools/bots/harness.js';
 
 /*
  * What words mean, and which ones make sense. Every example is something that a player or a small model really could
@@ -57,7 +57,7 @@ const scenarios: Scenario[] = [
         run: async lab => {
             const stats = { attack: 50, strength: 50, defence: 50, hitpoints: 50, mining: 62, fishing: 45 };
             const bot = await lab.spawn({ name: 'Mithblade9', at: [3250, 3240], stats, activity: 'hanging out' });
-            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3251, 3240], stats: {}, puppet: true });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3251, 3240], stats: NEWCOMER, puppet: true });
             const isNonsense = (text: string) => nonsenseIn(bot, text, human.player) !== null;
             compare(
                 [
@@ -193,7 +193,7 @@ const scenarios: Scenario[] = [
             }
             assert(/hey/.test(about('hi')), about('hi'));
             // somebody who just started gets help
-            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3251, 3240], stats: {}, puppet: true });
+            const human = await lab.spawn({ name: 'Grandpa Axe', at: [3251, 3240], stats: NEWCOMER, worn: [], puppet: true });
             bot.persona.friendly = 0.5;
             assert(/sure/.test(fallbackFor(bot, 'can u help me out? im a noob', human.player).join()));
             assert(!/trade me/.test(fallbackFor(bot, 'got any spare gear?', human.player).join()), 'there is nothing to give');
