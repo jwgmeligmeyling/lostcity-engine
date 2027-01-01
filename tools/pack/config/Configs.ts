@@ -528,7 +528,7 @@ function encodeFile(b: Build, state: ConfigState, codec: ConfigCodec, file: stri
         codec.encode(name, config, ctx, scratchClient, scratchServer);
         entries.push({
             name,
-            client: codec.client ? scratchClient.data.slice(0, scratchClient.pos) : null,
+            client: codec.client && !codec.serverOnly?.(config) ? scratchClient.data.slice(0, scratchClient.pos) : null,
             server: scratchServer.data.slice(0, scratchServer.pos),
             meta: codec.meta ? codec.meta(name, config, ctx) : null
         });
@@ -621,13 +621,21 @@ function assemble(b: Build, state: ConfigState, codec: ConfigCodec, scratchClien
         serverSize += (server ? server.length : 0) + 1 + (named && name.length ? name.length + 2 : 0);
     }
 
+    // the client's list ends before the configs that only the server has
+    let clientMax = max;
+    while (codec.serverOnly && clientMax > 0 && !parts[clientMax - 1].client) {
+        clientMax--;
+        clientSize--;
+    }
+
     const write = (forServer: boolean, size: number) => {
+        const count = forServer ? max : clientMax;
         const dat = Buffer.allocUnsafe(size);
-        const idx = Buffer.allocUnsafe(2 + max * 2);
-        dat.writeUInt16BE(max & 0xffff, 0);
-        idx.writeUInt16BE(max & 0xffff, 0);
+        const idx = Buffer.allocUnsafe(2 + count * 2);
+        dat.writeUInt16BE(count & 0xffff, 0);
+        idx.writeUInt16BE(count & 0xffff, 0);
         let pos = 2;
-        for (let id = 0; id < max; id++) {
+        for (let id = 0; id < count; id++) {
             const start = pos;
             const part = parts[id];
             const data = forServer ? part.server : part.client;

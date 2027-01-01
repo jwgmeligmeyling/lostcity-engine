@@ -1,8 +1,14 @@
 import ScriptVarType from '#/cache/config/ScriptVarType.js';
 import VarPlayerType from '#/cache/config/VarPlayerType.js';
-import { ConfigCodec, packStepError, parseBoolean, parseNumber } from '#tools/pack/config/Codec.js';
+import { ConfigCodec, ConfigLine, packStepError, parseBoolean, parseNumber } from '#tools/pack/config/Codec.js';
 
 const PERSISTABLE = ['int', 'coord', 'boolean', 'obj', 'namedobj'];
+
+// client=no: a varp the original game did not have. It is saved like any other, but left out of the client's files so that
+// those stay the same as the original. Give it an id in varp.pack above all the varps the client does have.
+function serverOnly(config: ConfigLine[]): boolean {
+    return config.some(({ key, value }) => key === 'client' && value === false);
+}
 
 const codec: ConfigCodec = {
     type: 'varp',
@@ -12,7 +18,7 @@ const codec: ConfigCodec = {
     parse(key, value) {
         if (key === 'clientcode') {
             return parseNumber(value);
-        } else if (key === 'protect' || key === 'transmit') {
+        } else if (key === 'protect' || key === 'transmit' || key === 'client') {
             return parseBoolean(value);
         } else if (key === 'scope') {
             if (value === 'perm') {
@@ -59,7 +65,13 @@ const codec: ConfigCodec = {
         if (scope === VarPlayerType.SCOPE_PERM && !PERSISTABLE.includes(typeName)) {
             throw packStepError(name, `scope=perm varps cannot be type=${typeName}`);
         }
-    }
+
+        if (serverOnly(config) && config.some(({ key, value }) => key === 'clientcode' || (key === 'transmit' && value === true))) {
+            throw packStepError(name, 'client=no varps cannot have a clientcode or transmit=yes');
+        }
+    },
+
+    serverOnly
 };
 
 export default codec;
