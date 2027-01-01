@@ -178,6 +178,22 @@ const advanced = [
                         </div>
                     </fieldset>
 
+                    <fieldset class="segments">
+                        <legend>Drop rate</legend>
+                        <div class="xp-pick">
+                            <div class="segment-row">
+                                <% for (const rate of [1, 2, 5, 10, 25, 50]) { %>
+                                <label><input type="radio" name="drops" value="<%= rate %>"><span><%= rate %>x</span></label>
+                                <% } %>
+                            </div>
+                            <div class="field inline">
+                                <label for="drop-rate">Other</label>
+                                <input id="drop-rate" type="number" min="1" max="10000" data-path="node.dropRate">
+                            </div>
+                        </div>
+                        <p class="hint">Monsters drop their unique items this many times as often, and stacks such as coins, runes and arrows are this many times as large.</p>
+                    </fieldset>
+
                     <div class="field row">
                         <label for="max-players">Logged-in player limit</label>
                         <input id="max-players" type="number" min="1" max="2046" data-path="node.maxConnected">

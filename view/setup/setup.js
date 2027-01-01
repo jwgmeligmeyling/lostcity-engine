@@ -68,6 +68,7 @@ function renderSummary(type) {
         ['Passwords', config.login.enabled ? 'Checked' : 'Not checked'],
         ['Membership', config.node.members ? 'Members' : 'Free to play'],
         ['Experience', `${config.node.xpRate ?? '?'}x`],
+        ['Drops', `${config.node.dropRate ?? '?'}x`],
         ['Player limit', config.node.maxConnected ?? '?'],
         ['Admin commands', config.node.production ? 'Staff only' : 'Everyone']
     ];
@@ -100,7 +101,8 @@ function render() {
         ['type', type],
         ['services', config.easyStartup ? 'here' : 'elsewhere'],
         ['members', String(config.node.members)],
-        ['xp', String(config.node.xpRate)]
+        ['xp', String(config.node.xpRate)],
+        ['drops', String(config.node.dropRate)]
     ]) {
         for (const input of form.elements[name]) {
             input.checked = input.value === value;
@@ -315,6 +317,8 @@ form.addEventListener('input', event => {
         }
     } else if (input.name === 'members') {
         config.node.members = input.value === 'true';
+    } else if (input.name === 'drops') {
+        config.node.dropRate = Number(input.value);
     } else if (input.name === 'xp') {
         config.node.xpRate = Number(input.value);
     } else if (input.id === 'developer') {

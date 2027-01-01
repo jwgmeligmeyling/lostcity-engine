@@ -2,6 +2,7 @@ import { LocLayer, LocAngle } from '#/engine/routefinder/index.js';
 
 import SpotanimType from '#/cache/config/SpotanimType.js';
 import { CoordGrid } from '#/engine/CoordGrid.js';
+import { getDropRate } from '#/engine/DropRate.js';
 import { MapFindSquareType } from '#/engine/entity/MapFindSquareType.js';
 import { isIndoors, isLineOfSight, isLineOfWalk, isMapBlocked } from '#/engine/GameMap.js';
 import { ScriptOpcode } from '#/engine/script/ScriptOpcode.js';
@@ -23,6 +24,10 @@ const ServerOps: CommandHandlers = {
 
     [ScriptOpcode.MAP_LIVE]: state => {
         state.pushInt(Environment.node.production ? 1 : 0);
+    },
+
+    [ScriptOpcode.MAP_DROP_RATE]: state => {
+        state.pushInt(getDropRate());
     },
 
     [ScriptOpcode.MAP_PLAYERCOUNT]: state => {
