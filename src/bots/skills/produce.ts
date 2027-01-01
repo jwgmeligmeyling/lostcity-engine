@@ -506,7 +506,7 @@ function* buy(bot: Bot, session: Session, item: string, amount: number): Flow<bo
     const wealth = owned(bot, 'coins');
     const wanted = isStackable(item) ? Math.max(amount, bot.between(60, 150)) : Math.min(amount, POCKETS - 1);
     // prices go up as the shelves empty
-    const price = priceAt(shop, item);
+    const price = priceAt(bot, shop, item);
     const purse = Math.min(Math.max(wealth / 2, price * 1.5), wealth, price * wanted * 1.6 + 10);
     if (pack.coins < Math.floor(purse) || pack.free < Math.min(5, wanted)) {
         const bank = nearestBank(bot);

@@ -244,7 +244,7 @@ export default class Death {
         }
         for (const weapon of BASICS) {
             const shop = canWear(player, ObjType.get(objId(weapon))) ? shopSelling(bot, weapon, 400) : null;
-            const price = shop ? Math.ceil(priceAt(shop, weapon) * 1.1) : Infinity;
+            const price = shop ? Math.ceil(priceAt(bot, shop, weapon) * 1.1) : Infinity;
             if (price > pack.wealth) {
                 continue;
             }

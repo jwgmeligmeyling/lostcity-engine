@@ -172,7 +172,7 @@ export function bestOwned(bot: Bot, tools: readonly string[]): string | null {
 export function canBuy(bot: Bot, item: string, amount: number = 1): boolean {
     const id = objId(item);
     const { wealth } = bot.pack;
-    return Shops.selling(id).some(shop => Shops.isOpenTo(bot, shop) && (Shops.stock(shop)?.getItemCount(id) ?? 0) >= amount && priceAt(shop, id) * amount * 1.3 <= wealth);
+    return Shops.selling(id).some(shop => Shops.isOpenTo(bot, shop) && (Shops.stock(bot, shop)?.getItemCount(id) ?? 0) >= amount && priceAt(bot, shop, id) * amount * 1.3 <= wealth);
 }
 
 /** Whether we have one of these tools, or could go and buy one. */
@@ -185,7 +185,7 @@ function affordable(bot: Bot, tools: readonly string[]): string | null {
     const { wealth } = bot.pack;
     for (const tool of tools) {
         const shop = canBuy(bot, tool) ? shopSelling(bot, tool) : null;
-        const price = shop ? priceAt(shop, tool) : Infinity;
+        const price = shop ? priceAt(bot, shop, tool) : Infinity;
         if (price <= wealth && (price <= wealth / 3 || price < 100)) {
             return tool;
         }
@@ -223,7 +223,7 @@ export function* getTool(bot: Bot, session: Session, tools: readonly string[]): 
         if (!wish || !shop) {
             return giveUp(`you have no ${objName(objId(tools[tools.length - 1])).toLowerCase()} and not enough coins to buy one`);
         }
-        const price = Math.ceil(priceAt(shop, wish) * 1.2 + 10);
+        const price = Math.ceil(priceAt(bot, shop, wish) * 1.2 + 10);
         if (pack.coins < price && !(yield* collect(bot, session, 'coins', price - pack.coins))) {
             return giveUp('you could not get to your money');
         }
@@ -344,10 +344,10 @@ export function* getSupplies(bot: Bot, session: Session, wanted: readonly Supply
         // nobody spends half of what they own on bait, but we do need some
         const room = pack.wealth - purse - budget;
         let buy = amount - have;
-        while (buy > least - have && costOf(shop, item, buy) > room / 3) {
+        while (buy > least - have && costOf(bot, shop, item, buy) > room / 3) {
             buy = Math.max(least - have, Math.floor(buy * 0.7));
         }
-        const price = Math.ceil(costOf(shop, item, buy) * 1.1);
+        const price = Math.ceil(costOf(bot, shop, item, buy) * 1.1);
         if (price > room) {
             session.fail(`you have no ${plural(item)} and not enough coins to buy ${least > 1 ? 'some' : 'one'}`);
             return false;

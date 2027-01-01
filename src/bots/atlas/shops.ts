@@ -71,8 +71,9 @@ class Shops {
         return this.all.find(shop => shop.id === id) ?? null;
     }
 
-    stock(shop: Shop): Inventory | null {
-        return World.getInventory(shop.inv);
+    /** What a shop has for this bot. Ask the player and not the world, because everybody can have their own stock. */
+    stock(bot: Bot, shop: Shop): Inventory | null {
+        return bot.player.getInventory(shop.inv);
     }
 
     isOpenTo(_bot: Bot, shop: Shop): boolean {

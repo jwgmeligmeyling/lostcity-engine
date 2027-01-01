@@ -82,7 +82,7 @@ export function* packFood(bot: Bot, wanted: number, bank?: Bank | null): Flow<bo
         return false;
     }
     const amount = Math.min(pack.free, Math.ceil(missing() / foods.get(sold)!));
-    const price = Math.ceil(priceAt(shopSelling(bot, sold)!, sold) * amount * 1.3);
+    const price = Math.ceil(priceAt(bot, shopSelling(bot, sold)!, sold) * amount * 1.3);
     if (pack.coins < price && (yield* openBank(bot, bank ?? nearestBank(bot)))) {
         yield* withdraw(bot, 'coins', price - pack.coins);
         yield* closeBank(bot);

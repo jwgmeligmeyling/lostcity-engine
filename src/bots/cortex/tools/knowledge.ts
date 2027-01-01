@@ -59,7 +59,7 @@ function aboutItem(bot: Bot, id: number): string {
     const type = ObjType.get(id);
     const [low, high] = goingPrice(bot, id);
     const shop = Shops.selling(id)
-        .filter(candidate => Shops.isOpenTo(bot, candidate) && (Shops.stock(candidate)?.getItemCount(id) ?? 0) > 0)
+        .filter(candidate => Shops.isOpenTo(bot, candidate) && (Shops.stock(bot, candidate)?.getItemCount(id) ?? 0) > 0)
         .sort((a, b) => straight(bot, a) - straight(bot, b))
         .slice(0, 4)
         .find(candidate => bot.legs.canReach(candidate));
@@ -70,7 +70,7 @@ function aboutItem(bot: Bot, id: number): string {
     const takes = wearingTakes(type);
     return compose([
         `${Lexicon.nameOf(id)}: players pay ${low === high ? writePrice(low) : `${writePrice(low)} to ${writePrice(high)}`}${type.stackable || type.certlink !== -1 ? ' each' : ''}.`,
-        shop ? `${shopName(shop)} sells it for ${writePrice(priceAt(shop, id))}, ${away(bot, shop)}.` : 'You know no shop that has it.',
+        shop ? `${shopName(shop)} sells it for ${writePrice(priceAt(bot, shop, id))}, ${away(bot, shop)}.` : 'You know no shop that has it.',
         type.wearpos === -1 ? null : takes ? `Wearing it takes ${takes}, ${canWear(bot.player, type) ? 'which you have' : 'so you can not wear it'}.` : 'Anybody can wear it.',
         heals ? `Heals ${heals}.` : null,
         recipe

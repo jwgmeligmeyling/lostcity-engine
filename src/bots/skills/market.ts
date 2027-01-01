@@ -85,8 +85,8 @@ export function goingPrice(bot: Bot, id: number): [low: number, high: number] {
     let cap = Infinity;
     for (const shop of Shops.selling(plain)) {
         // a handful in some shop at the end of the world does not matter to anybody
-        if (Shops.isOpenTo(bot, shop) && (Shops.stock(shop)?.getItemCount(plain) ?? 0) > 0 && WELL_KNOWN(shop.x, shop.z)) {
-            cap = Math.min(cap, Math.ceil(priceAt(shop, plain) * 1.25));
+        if (Shops.isOpenTo(bot, shop) && (Shops.stock(bot, shop)?.getItemCount(plain) ?? 0) > 0 && WELL_KNOWN(shop.x, shop.z)) {
+            cap = Math.min(cap, Math.ceil(priceAt(bot, shop, plain) * 1.25));
         }
     }
     return high <= cap ? [low, high] : [Math.max(1, Math.min(low, Math.floor(cap * 0.8))), cap];

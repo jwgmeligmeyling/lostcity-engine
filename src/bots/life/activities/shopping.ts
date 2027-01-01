@@ -108,9 +108,9 @@ function outfitWishes(bot: Bot, shops: Shop[], budget: number): Wish[] {
         }
     };
     for (const shop of shops) {
-        for (const item of Shops.stock(shop)?.items ?? []) {
+        for (const item of Shops.stock(bot, shop)?.items ?? []) {
             if (item && item.count > 0 && Shops.selling(item.id).includes(shop)) {
-                consider(item.id, priceAt(shop, item.id), { shop });
+                consider(item.id, priceAt(bot, shop, item.id), { shop });
             }
         }
     }
@@ -125,10 +125,10 @@ function sourceOf(bot: Bot, id: number, amount: number, near?: Place): Wish | nu
     const from = near ?? bot.player;
     const options: { wish: Wish; away: number }[] = [];
     for (const shop of Shops.selling(id)) {
-        const stock = Shops.stock(shop)?.getItemCount(id) ?? 0;
+        const stock = Shops.stock(bot, shop)?.getItemCount(id) ?? 0;
         if (Shops.isOpenTo(bot, shop) && stock > 0) {
             const count = Math.min(amount, stock);
-            options.push({ wish: { id, amount: count, price: costOf(shop, id, count), from: { shop }, gain: 0 }, away: distance(from, shop) });
+            options.push({ wish: { id, amount: count, price: costOf(bot, shop, id, count), from: { shop }, gain: 0 }, away: distance(from, shop) });
         }
     }
     for (const { stall, ware } of forSale(bot)) {
@@ -257,10 +257,10 @@ const junkOf = (bot: Bot): Ware[] =>
         .slice(0, 12);
 
 /** How many of something to bring to a shop, before it pays next to nothing. */
-function batch(shop: Shop, { id, count }: Ware, all: boolean): number {
-    const first = takingsOf(shop, id, 1);
+function batch(bot: Bot, shop: Shop, { id, count }: Ware, all: boolean): number {
+    const first = takingsOf(bot, shop, id, 1);
     let amount = 1;
-    while (amount < Math.min(count, all ? 500 : 20) && (all || takingsOf(shop, id, amount + 1) - takingsOf(shop, id, amount) >= first * 0.45)) {
+    while (amount < Math.min(count, all ? 500 : 20) && (all || takingsOf(bot, shop, id, amount + 1) - takingsOf(bot, shop, id, amount) >= first * 0.45)) {
         amount++;
     }
     return amount;
@@ -273,8 +273,8 @@ function bestBuyer(bot: Bot, wares: Ware[], all: boolean, near?: Place): { shop:
         Shops.all
             .filter(shop => Shops.isOpenTo(bot, shop) && distance(from, shop) <= (near ? 100 : WALK))
             .map(shop => {
-                const loot = wares.filter(({ id }) => Shops.buying(id).includes(shop)).map(ware => ({ ...ware, count: batch(shop, ware, all) }));
-                const takings = loot.reduce((total, { id, count }) => total + takingsOf(shop, id, count), 0);
+                const loot = wares.filter(({ id }) => Shops.buying(id).includes(shop)).map(ware => ({ ...ware, count: batch(bot, shop, ware, all) }));
+                const takings = loot.reduce((total, { id, count }) => total + takingsOf(bot, shop, id, count), 0);
                 return { shop, loot, score: takings / (1 + distance(from, shop) / 150) };
             })
             .filter(({ score }) => score > 0)
@@ -435,9 +435,9 @@ function alongTheWay(bot: Bot, wishes: Wish[]): Trip['loot'] {
     for (const { from } of wishes) {
         if ('shop' in from && !loot.has(from.shop)) {
             const wares = junk
-                .filter(({ id }) => Shops.buying(id).includes(from.shop) && takingsOf(from.shop, id, 1) >= 10 && ![...loot.values()].flat().some(ware => ware.id === id))
+                .filter(({ id }) => Shops.buying(id).includes(from.shop) && takingsOf(bot, from.shop, id, 1) >= 10 && ![...loot.values()].flat().some(ware => ware.id === id))
                 .slice(0, 3)
-                .map(ware => ({ ...ware, count: batch(from.shop, ware, false) }));
+                .map(ware => ({ ...ware, count: batch(bot, from.shop, ware, false) }));
             if (wares.length > 0) {
                 loot.set(from.shop, wares);
             }

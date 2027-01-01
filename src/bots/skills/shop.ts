@@ -32,7 +32,7 @@ export function shopSelling(bot: Bot, item: ItemRef, maxDistance: number = Infin
     const id = idOf(item);
     return nearest(
         bot,
-        Shops.selling(id).filter(shop => (Shops.stock(shop)?.getItemCount(id) ?? 0) > 0),
+        Shops.selling(id).filter(shop => (Shops.stock(bot, shop)?.getItemCount(id) ?? 0) > 0),
         maxDistance
     );
 }
@@ -60,18 +60,18 @@ function quote(shop: Shop, id: number, stock: number, side: 'asks' | 'pays'): nu
     return Math.floor((ObjType.get(id).cost * rate) / 1000);
 }
 
-const stockOf = (shop: Shop, id: number) => Shops.stock(shop)?.getItemCount(id) ?? 0;
+const stockOf = (bot: Bot, shop: Shop, id: number) => Shops.stock(bot, shop)?.getItemCount(id) ?? 0;
 
 /** What a shop asks for the next one of an item. */
-export function priceAt(shop: Shop, item: ItemRef): number {
+export function priceAt(bot: Bot, shop: Shop, item: ItemRef): number {
     const id = idOf(item);
-    return Math.max(1, quote(shop, id, stockOf(shop, id), 'asks'));
+    return Math.max(1, quote(shop, id, stockOf(bot, shop, id), 'asks'));
 }
 
 /** What a number of them cost. Every single one makes the next one more expensive. */
-export function costOf(shop: Shop, item: ItemRef, amount: number): number {
+export function costOf(bot: Bot, shop: Shop, item: ItemRef, amount: number): number {
     const id = idOf(item);
-    const stock = stockOf(shop, id);
+    const stock = stockOf(bot, shop, id);
     let total = 0;
     for (let i = 0; i < amount; i++) {
         total += Math.max(1, quote(shop, id, stock - i, 'asks'));
@@ -80,9 +80,9 @@ export function costOf(shop: Shop, item: ItemRef, amount: number): number {
 }
 
 /** What a shop pays for a number of them. Every single one makes it less interested in the next one. */
-export function takingsOf(shop: Shop, item: ItemRef, amount: number): number {
+export function takingsOf(bot: Bot, shop: Shop, item: ItemRef, amount: number): number {
     const id = idOf(item);
-    const stock = stockOf(shop, id);
+    const stock = stockOf(bot, shop, id);
     let total = 0;
     for (let i = 0; i < amount; i++) {
         total += quote(shop, id, stock + i, 'pays');
@@ -133,7 +133,7 @@ export function* buy(bot: Bot, shop: Shop, item: ItemRef, amount: number): Flow<
 
     while (hands.isOpen(SCREEN)) {
         const missing = amount - (pack.count(id) - before);
-        const slot = Shops.stock(shop)?.getItemIndex(id) ?? -1;
+        const slot = Shops.stock(bot, shop)?.getItemIndex(id) ?? -1;
         if (missing <= 0 || slot === -1) {
             break;
         }
